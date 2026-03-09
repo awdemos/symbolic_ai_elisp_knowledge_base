@@ -1,4 +1,5 @@
 ;;; test-microtheories.el --- Microtheory system tests
+;; -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Tests for microtheory creation, inheritance, and context isolation.

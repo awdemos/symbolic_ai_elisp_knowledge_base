@@ -1,4 +1,5 @@
 ;;; test-temporal.el --- Temporal reasoning tests
+;; -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Tests for time-bounded facts and temporal queries.
