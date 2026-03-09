@@ -1,0 +1,48 @@
+{
+  "version": 8,
+  "created": "2026-03-09T20:13:08+00:00",
+  "updated": "2026-03-09T20:13:08+00:00",
+  "queue_order": [
+    "workflow::communicate-score"
+  ],
+  "deferred": [],
+  "skipped": {},
+  "active_cluster": null,
+  "overrides": {},
+  "clusters": {},
+  "superseded": {},
+  "promoted_ids": [],
+  "plan_start_scores": {
+    "strict": 100.0,
+    "overall": 100.0,
+    "objective": 100.0,
+    "verified": 100.0
+  },
+  "execution_log": [
+    {
+      "timestamp": "2026-03-09T20:13:08+00:00",
+      "action": "sync_communicate_score",
+      "issue_ids": [],
+      "cluster_name": null,
+      "actor": "system",
+      "note": null,
+      "detail": {
+        "injected": true
+      }
+    },
+    {
+      "timestamp": "2026-03-09T20:13:08+00:00",
+      "action": "seed_start_scores",
+      "issue_ids": [],
+      "cluster_name": null,
+      "actor": "system",
+      "note": null,
+      "detail": {}
+    }
+  ],
+  "epic_triage_meta": {},
+  "commit_log": [],
+  "uncommitted_issues": [],
+  "commit_tracking_branch": null,
+  "scan_count_at_plan_start": 2
+}

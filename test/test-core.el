@@ -1,4 +1,5 @@
 ;;; test-core.el --- Core functionality tests
+;; -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Tests for basic KB operations: assert, query, reasoning.

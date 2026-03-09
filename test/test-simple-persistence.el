@@ -1,4 +1,5 @@
 ;;; test-simple-persistence.el --- Simple tests for KB Persistence System
+;; -*- lexical-binding: t; -*-
 
 ;; Author: AI Assistant
 ;; Keywords: ai, knowledge base, persistence, testing

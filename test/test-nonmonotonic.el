@@ -1,4 +1,5 @@
 ;;; test-nonmonotonic.el --- Non-monotonic reasoning tests
+;; -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Tests for default rules, exceptions, and belief revision.
@@ -11,7 +12,7 @@
 (ert-deftest test-default-rule ()
   "Test basic default rule application."
   (kb-init)
-  
+
   ;; Add default rule: birds can fly
   (kb-add-default 'birds-fly '((?x is-a bird)) '(?x can-fly t))
   
