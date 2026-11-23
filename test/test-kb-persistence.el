@@ -92,7 +92,7 @@
     ;; Check facts were restored
     (let ((facts (kb-query 'Socrates 'is-a)))
       (should facts)
-      (should (member 'human (mapcar #'kb-fact-object facts))))
+      (should (member 'human facts)))
     
     ;; Check default rules were restored
     (should kb-default-rules)
@@ -152,6 +152,7 @@
     (kb-auto-save-disable)
     
     ;; Check if file was created
+    (should (file-exists-p test-file))
     (when (file-exists-p test-file)
       (delete-file test-file))))
 
