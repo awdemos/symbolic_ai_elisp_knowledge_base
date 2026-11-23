@@ -1,5 +1,4 @@
-;;; kb-system.el --- Knowledge Base System DSL (Legacy Interface)
-;; -*- lexical-binding: t; -*-
+;;; kb-system.el --- Knowledge Base System DSL (Legacy Interface) -*- lexical-binding: t; -*-
 
 ;; Author: AI Assistant
 ;; Keywords: ai, knowledge base, ontology
@@ -55,8 +54,8 @@ SUBJECT, PREDICATE and OBJECT define the fact to add."
   (interactive "sAssert fact (s p o): ")
   (unless kb-system-facts
     (setq kb-system-facts (make-hash-table :test 'equal)))
-  (let ((key (cons subject predicate))
-        (facts (gethash key kb-system-facts)))
+  (let* ((key (cons subject predicate))
+         (facts (gethash key kb-system-facts)))
     (puthash key (cons object facts) kb-system-facts)
     (message "Asserted: (%s %s %s)" subject predicate object)))
 
@@ -84,9 +83,9 @@ CONCLUSION is what can be inferred when premises are true."
   (message "Added rule: %s" name))
 
 (defun kb-system-match-premises (premises)
-  "Match premises against knowledge in the base, returning possible bindings.
+  "Match PREMISES against knowledge in the base, returning possible bindings.
 PREMISES is a list of (subject predicate object) patterns or variables.
-Returns a list of binding lists, where each binding is a list of (variable . value) pairs."
+Returns binding lists containing (variable . value) pairs."
   (let ((bindings '(())))  ; Start with empty binding
     (dolist (premise premises)
       (let* ((subject (car premise))
@@ -96,54 +95,53 @@ Returns a list of binding lists, where each binding is a list of (variable . val
         ;; If premise has variables, try to match
         (if (or (and (symbolp subject) (string-match-p "^?" (symbol-name subject)))
                 (and (symbolp predicate) (string-match-p "^?" (symbol-name predicate)))
-                (and (symbolp object) (string-match-p "^?" (symbol-name object)))
+                (and (symbolp object) (string-match-p "^?" (symbol-name object))))
             ;; Pattern matching with variables
             (let* ((all-facts (when kb-system-facts
-                                   (kb-system-get-all-facts)))
+                                (kb-system-get-all-facts)))
                    (variable-subject (if (and (symbolp subject) (string-match-p "^?" (symbol-name subject)))
-                                   subject
-                                 nil))
+                                         subject
+                                       nil))
                    (variable-predicate (if (and (symbolp predicate) (string-match-p "^?" (symbol-name predicate)))
-                                     predicate
-                                     nil))
+                                         predicate
+                                       nil))
                    (variable-object (if (and (symbolp object) (string-match-p "^?" (symbol-name object)))
-                                   object
-                                    nil)))
+                                      object
+                                      nil)))
               ;; Try to bind variables to facts
               (dolist (fact all-facts)
-                (let ((new-binding nil))
-                  ;; Check if fact matches pattern
-                  (when (or (not variable-subject)
-                              (equal (kb-system-fact-subject fact) variable-subject))
-                              (not variable-predicate)
-                              (equal (kb-system-fact-predicate fact) variable-predicate))
-                              (not variable-object)
-                              (equal (kb-system-fact-object fact) variable-object))
-                    (setq new-binding t))
+                ;; Check if fact matches pattern
+                (when (or (not variable-subject)
+                          (equal (kb-system-fact-subject fact) variable-subject)
+                          (not variable-predicate)
+                          (equal (kb-system-fact-predicate fact) variable-predicate)
+                          (not variable-object)
+                          (equal (kb-system-fact-object fact) variable-object))
                   ;; Extend existing bindings
                   (dolist (binding bindings)
-                    (when (every (lambda (var)
-                                    (let ((value (cdr (assq var binding))))
-                                      (or (null value)
-                                          (and (symbolp subject) (string-match-p "^?" (symbol-name subject))
-                                              (equal value variable-subject))
-                                          (and (symbolp predicate) (string-match-p "^?" (symbol-name predicate))
-                                              (equal value variable-predicate))
-                                          (and (symbolp object) (string-match-p "^?" (symbol-name object))
-                                              (equal value variable-object)))))
-                                  (list variable-subject variable-predicate variable-object))
-                              new-binding))
-                      (push (cons (cons variable-subject (cons variable-predicate variable-object)) binding) new-bindings))))
-              (setq bindings new-bindings)))
+                    (when (cl-every
+                           (lambda (var)
+                             (let ((value (cdr (assq var binding))))
+                               (or (null value)
+                                   (and (symbolp subject) (string-match-p "^?" (symbol-name subject))
+                                        (equal value variable-subject))
+                                   (and (symbolp predicate) (string-match-p "^?" (symbol-name predicate))
+                                        (equal value variable-predicate))
+                                   (and (symbolp object) (string-match-p "^?" (symbol-name object))
+                                        (equal value variable-object)))))
+                           (list variable-subject variable-predicate variable-object))
+                      (push (cons (cons variable-subject (cons variable-predicate variable-object)) binding)
+                            new-bindings)))))
+              (setq bindings new-bindings))
           ;; Constant premise - no matching needed
-          bindings))
+          bindings)))
     bindings))
 
 (defun kb-system-get-all-facts ()
   "Get all facts from the knowledge base."
   (let ((all-facts nil))
     (when kb-system-facts
-      (maphash (lambda (key facts)
+      (maphash (lambda (_key facts)
                   (dolist (fact facts)
                     (push fact all-facts)))
                 kb-system-facts))
