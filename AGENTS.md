@@ -5,15 +5,15 @@ This file provides repository-specific guidance for agents working on the Symbol
 ## Current Status
 
 - The main API is `lisp/kb-advanced-system.el`.
-- The complete runner loads 59 ERT tests. GNU Emacs 30.2 reports 59 results as expected and 0 unexpected.
-- All microtheory tests are enabled and included in the 59-test result.
+- The complete runner loads 71 ERT tests. GNU Emacs 30.2 reports 71 results as expected and 0 unexpected.
+- All microtheory tests are enabled and included in the 71-test result.
 - Persistence tests are enabled, including save/load, restore rollback, backups, incremental saves, auto-save, and directory sync behavior.
 - `kb-init` can be called repeatedly. It clears facts and transient state and ensures the standard microtheories exist.
-- Legacy `lisp/kb-system.el` parses and byte-compiles without compiler warnings. The standard unfiltered `make clean && make test` path compiles every module and runs all 59 tests.
+- Legacy `lisp/kb-system.el` parses and byte-compiles without compiler warnings. The standard unfiltered `make clean && make test` path compiles every module and runs all 71 tests.
 
 ## Running Tests
 
-Run all 59 ERT tests from the repository root:
+Run all 71 ERT tests from the repository root:
 
 ```bash
 emacs -Q -batch -L lisp -l test/run-tests.el -f ert-run-tests-batch-and-exit
@@ -44,19 +44,20 @@ Run the complete standard build from a clean state:
 make clean && make test
 ```
 
-This byte-compiles every `lisp/*.el`, including the legacy module, before running all 59 tests. Existing compiler warnings in other modules remain visible and are summarized in `STATUS.md`.
+This byte-compiles every `lisp/*.el`, including the legacy module, before running all 71 tests. Existing compiler warnings in other modules remain visible and are summarized in `STATUS.md`.
 
 Do not skip failing ERT tests or describe test failures as the normal suite result.
 
 ### Runner Coverage
 
-`test/run-tests.el` loads all nine test files:
+`test/run-tests.el` loads all ten test files:
 
 | File | ERT tests | Coverage |
 | --- | ---: | --- |
 | `test-core.el` | 5 | Initialization, assertion, objects returned by queries, status |
+| `test-kb-system.el` | 5 | Legacy assertion/query, bindings, mixed patterns, joins, no-match |
 | `test-microtheories.el` | 4 | Creation, inheritance, multiple parents, isolation |
-| `test-kb-persistence.el` | 21 | Round trips, rollback, backups, auto-save, atomic save, sync |
+| `test-kb-persistence.el` | 28 | Round trips, rollback, settings, cache, TMS, backups, atomic save, sync |
 | `test-simple-persistence.el` | 3 | Basic persistence operations and status |
 | `test-nonmonotonic.el` | 4 | Defaults, exceptions, conflicts |
 | `test-temporal.el` | 4 | Temporal facts and bounds |
@@ -181,7 +182,7 @@ The Dockerfile uses Alpine 3.23 and copies the actual `lisp/`, `test/`, `Makefil
 
 - Keep changes within the requested scope.
 - Reconcile docstrings and documentation with current behavior.
-- Run all 59 ERT tests with zero unexpected results.
+- Run all 71 ERT tests with zero unexpected results.
 - Run byte compilation where applicable and report remaining warnings accurately.
 - Check `git diff --check` and review generated `.elc` files before staging.
 - Do not claim a Docker build passed unless a working runtime completed it.

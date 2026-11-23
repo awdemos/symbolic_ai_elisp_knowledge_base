@@ -349,7 +349,14 @@
          (list :version kb-persistence-file-version
                :timestamp (current-time)
                :microtheories
-               (list (cons 'BrokenMt (list :facts 42)))))
+               (list (cons 'BrokenMt (list :facts 42)))
+               :current-mt 'BrokenMt
+               :events nil
+               :processes nil
+               :event-relations nil
+               :event-counters nil
+               :default-rules nil
+               :exceptions nil))
         (should-not (kb-persist-load test-file))
         (should (eq original-microtheories kb-microtheories))
         (should (eq original-events kb-events))
@@ -373,7 +380,14 @@
                          (list :name 'ChildMt
                                :parent-mts '(MissingMt)
                                :facts nil
-                               :rules nil)))))
+                               :rules nil)))
+             :current-mt 'ChildMt
+             :events nil
+             :processes nil
+             :event-relations nil
+             :event-counters nil
+             :default-rules nil
+             :exceptions nil))
       (should-not (kb-persist-load test-file))
       (should (eq original-microtheories kb-microtheories))
       (should (equal '(live-value)
@@ -447,17 +461,193 @@
                            "-d" "--" directory)
                      (car calls))))))
 
-(ert-deftest test-save-reports-directory-sync-failure ()
-  "A failed directory sync is reported as an unsuccessful save."
+(ert-deftest test-save-reports-directory-sync-failure-after-replacement ()
+  "Sync failure reports the committed replacement and retains its contents."
   (test-setup-kb)
   (test-persistence-with-temp-directory directory
-    (let ((test-file (expand-file-name "sync-failure.el" directory)))
+    (let ((test-file (expand-file-name "sync-failure.el" directory))
+          (kb-persistence-last-full-save nil)
+          (messages nil))
+      (with-temp-file test-file
+        (insert "previous-valid-kb"))
       (cl-letf (((symbol-function 'executable-find)
                  (lambda (program)
                    (and (string= program "sync") "/usr/bin/sync")))
                 ((symbol-function 'call-process)
-                 (lambda (&rest _ignored) 1)))
-        (should-not (kb-persist-save test-file))))))
+                 (lambda (&rest _ignored) 1))
+                ((symbol-function 'message)
+                 (lambda (format-string &rest arguments)
+                   (push (apply #'format format-string arguments) messages)
+                   nil)))
+        (should-not (kb-persist-save test-file)))
+      (should (cl-find-if
+               (lambda (text)
+                 (string-match-p
+                  "KB replacement succeeded.*directory sync failed" text))
+               messages))
+      (should-not (cl-find-if
+                   (lambda (text)
+                     (string-match-p "Failed to write KB atomically" text))
+                   messages))
+      (should kb-persistence-last-full-save)
+      (let ((saved-data
+             (with-temp-buffer
+               (insert-file-contents test-file)
+               (read (current-buffer)))))
+        (should (kb-validate-persistence-data saved-data))
+        (should (eq 'CommonSenseMt (plist-get saved-data :current-mt)))
+        (should (assq 'CommonSenseMt
+                      (plist-get saved-data :microtheories)))))))
+
+(ert-deftest test-header-only-load-is-rejected-and-restores-live-state ()
+  "A version and timestamp alone cannot replace a live knowledge base."
+  (test-setup-kb)
+  (test-persistence-with-temp-directory directory
+    (let ((test-file (expand-file-name "header-only.el" directory))
+          (original-microtheories kb-microtheories))
+      (kb-assert 'live-subject 'status 'live-value 1.0 nil 'CommonSenseMt)
+      (test-persistence-write-data
+       test-file
+       (list :version kb-persistence-file-version
+             :timestamp (current-time)))
+      (should-not (kb-persist-load test-file))
+      (should (eq original-microtheories kb-microtheories))
+      (should (equal '(live-value)
+                     (kb-query 'live-subject 'status 'CommonSenseMt))))))
+
+(ert-deftest test-persistence-validation-requires-core-section-types ()
+  "Required top-level persistence sections must have their serialized types."
+  (let ((data (list :version kb-persistence-file-version
+                    :timestamp (current-time)
+                    :microtheories
+                    (list (cons 'BaseMt (list :name 'BaseMt :facts nil :rules nil)))
+                    :current-mt 'BaseMt
+                    :events nil
+                    :processes nil
+                    :event-relations nil
+                    :event-counters nil
+                    :default-rules nil
+                    :exceptions nil)))
+    (should (kb-validate-persistence-data data))
+    (plist-put data :events 42)
+    (should-error (kb-validate-persistence-data data)
+                  :type 'kb-validation-error)))
+
+(ert-deftest test-persistence-validation-requires-existing-current-microtheory ()
+  "The serialized current microtheory must occur in the microtheory alist."
+  (should-error
+   (kb-validate-persistence-data
+    (list :version kb-persistence-file-version
+          :timestamp (current-time)
+          :microtheories
+          (list (cons 'BaseMt (list :name 'BaseMt :facts nil :rules nil)))
+          :current-mt 'MissingMt
+          :events nil
+          :processes nil
+          :event-relations nil
+          :event-counters nil
+          :default-rules nil
+          :exceptions nil))
+   :type 'kb-validation-error))
+
+(ert-deftest test-enabled-cache-and-debug-settings-round-trip ()
+  "Enabled cache settings and debug mode survive save and load."
+  (test-setup-kb)
+  (test-persistence-with-temp-directory directory
+    (let ((test-file (expand-file-name "enabled-settings.el" directory)))
+      (unwind-protect
+          (progn
+            (setq kb-cache-enabled t
+                  kb-cache-max-size 42
+                  kb-cache-default-ttl 17
+                  kb-debug-enabled t)
+            (kb-save test-file)
+            (setq kb-cache-enabled nil
+                  kb-cache-max-size 999
+                  kb-cache-default-ttl 888
+                  kb-debug-enabled nil)
+            (should (kb-load test-file))
+            (should kb-cache-enabled)
+            (should (= 42 kb-cache-max-size))
+            (should (= 17 kb-cache-default-ttl))
+            (should kb-debug-enabled))
+        (kb-cache-disable)
+        (setq kb-debug-enabled nil)))))
+
+(ert-deftest test-disabled-cache-and-debug-settings-round-trip ()
+  "Saved nil cache and debug settings explicitly disable live settings."
+  (test-setup-kb)
+  (test-persistence-with-temp-directory directory
+    (let ((test-file (expand-file-name "disabled-settings.el" directory)))
+      (unwind-protect
+          (progn
+            (setq kb-cache-enabled nil
+                  kb-debug-enabled nil)
+            (kb-save test-file)
+            (setq kb-cache-enabled t
+                  kb-debug-enabled t)
+            (should (kb-load test-file))
+            (should-not kb-cache-enabled)
+            (should-not kb-debug-enabled))
+        (kb-cache-disable)
+        (setq kb-debug-enabled nil)))))
+
+(ert-deftest test-load-clears-warm-cache-before-restored-queries ()
+  "A warm pre-load cache cannot return answers absent from the snapshot."
+  (test-setup-kb)
+  (test-persistence-with-temp-directory directory
+    (let ((test-file (expand-file-name "warm-cache.el" directory)))
+      (unwind-protect
+          (progn
+            (kb-cache-enable)
+            (kb-cached-query 'Socrates 'is-a 'CommonSenseMt)
+            (kb-save test-file)
+            (kb-cache-clear)
+            (kb-assert 'Socrates 'is-a 'alien 1.0 nil 'CommonSenseMt)
+            (let ((pre-load-objects
+                   (mapcar #'kb-fact-object
+                           (kb-cached-query 'Socrates 'is-a 'CommonSenseMt))))
+              (should (member 'alien pre-load-objects)))
+            (should (kb-load test-file))
+            (should (zerop (hash-table-count kb-cache-table)))
+            (let ((post-load-objects
+                   (mapcar #'kb-fact-object
+                           (kb-cached-query 'Socrates 'is-a 'CommonSenseMt))))
+              (should (member 'human post-load-objects))
+              (should-not (member 'alien post-load-objects))))
+        (kb-cache-disable)
+        (setq kb-debug-enabled nil)))))
+
+(ert-deftest test-tms-premise-retraction-after-save-load ()
+  "Reloaded dependency links propagate premise retraction to dependents."
+  (test-setup-kb)
+  (test-persistence-with-temp-directory directory
+    (let ((test-file (expand-file-name "tms-dependencies.el" directory)))
+      (unwind-protect
+          (progn
+            (kb-tms-init)
+            (kb-tms-assert-fact 'premise 'status 'supported)
+            (kb-tms-assert-fact 'derived 'status 'supported
+                                nil '((premise status supported))
+                                'derivation-rule 'derived)
+            (kb-save test-file)
+            (kb-tms-init)
+            (should (kb-load test-file))
+            (let ((premise-record
+                   (gethash (kb-tms-fact-key 'premise 'status 'supported)
+                            kb-tms-facts))
+                  (derived-record
+                   (gethash (kb-tms-fact-key 'derived 'status 'supported)
+                            kb-tms-facts)))
+              (should premise-record)
+              (should derived-record)
+              (should (memq derived-record
+                            (kb-fact-record-dependents premise-record)))
+              (should (kb-tms-is-believed 'derived 'status 'supported))
+              (kb-tms-retract-fact 'premise 'status 'supported)
+              (should-not (kb-tms-is-believed 'premise 'status 'supported))
+              (should-not (kb-tms-is-believed 'derived 'status 'supported))))
+        (kb-tms-init)))))
 
 (provide 'test-kb-persistence)
 ;;; test-kb-persistence.el ends here
