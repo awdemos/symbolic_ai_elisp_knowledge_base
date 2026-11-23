@@ -495,17 +495,15 @@ MT-NAME specifies the microtheory to switch to."
 
 ;;;###autoload
 (defun kb-save (filename &optional incremental-p)
-  "Save the entire knowledge base to a file with enhanced persistence.
-FILENAME specifies the file to save to.
-If INCREMENTAL-P is true, save only changes since last save."
+  "Save the entire knowledge base to FILENAME.
+If INCREMENTAL-P is non-nil, mark the complete snapshot as incremental."
   (interactive "FSave KB to: ")
   (kb-persist-save filename incremental-p))
 
 ;;;###autoload
 (defun kb-load (filename &optional merge-p)
-  "Load a knowledge base from a file with enhanced persistence.
-FILENAME specifies the file to load from.
-If MERGE-P is true, merge with existing data instead of replacing."
+  "Load a knowledge base from FILENAME, replacing current state.
+MERGE-P currently selects the same replacement behavior."
   (interactive "fLoad KB from: ")
   (kb-persist-load filename merge-p))
 
@@ -520,7 +518,7 @@ If MERGE-P is true, merge with existing data instead of replacing."
 
 ;;;###autoload
 (defun kb-incremental-save (filename)
-  "Save only changed data since last full save."
+  "Save a complete snapshot marked as incremental to FILENAME."
   (interactive "FSave incremental KB to: ")
   (kb-persist-save filename t))
 
