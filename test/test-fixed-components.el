@@ -101,7 +101,7 @@
 (ert-deftest test-kb-query-with-inheritance-exists ()
   "Test that kb-query-with-inheritance is available."
   (kb-init)
-  (kb-assert 'Socrates 'is-a 'human 'CommonSenseMt)
+  (kb-assert 'Socrates 'is-a 'human 1.0 nil 'CommonSenseMt)
   (let ((result (kb-query-with-inheritance 'Socrates 'is-a 'CommonSenseMt)))
     (should result)))
 
@@ -143,9 +143,9 @@
   (let ((is-human (kb-query 'Socrates 'is-a))
         (is-mortal (kb-query 'human 'mortal)))
     (should is-human)
-    (should (member 'human (mapcar #'kb-fact-object is-human)))
+    (should (member 'human is-human))
     (should is-mortal)
-    (should (member t (mapcar #'kb-fact-object is-mortal)))
+    (should (member t is-mortal))
     
     ;; Create event
     (let ((event (kb-create-event 'test :mt 'BaseMt)))
