@@ -522,19 +522,7 @@ If MERGE-P is true, merge with existing data instead of replacing."
 (defun kb-incremental-save (filename)
   "Save only changed data since last full save."
   (interactive "FSave incremental KB to: ")
-  (kb-incremental-save filename))
-
-;;;###autoload
-(defun kb-auto-save-enable (interval filename)
-  "Enable automatic saving every INTERVAL seconds to FILENAME."
-  (interactive "nAuto-save interval (seconds): \nFAuto-save file: ")
-  (kb-auto-save-enable interval filename))
-
-;;;###autoload
-(defun kb-auto-save-disable ()
-  "Disable automatic saving."
-  (interactive)
-  (kb-auto-save-disable))
+  (kb-persist-save filename t))
 
 ;;;###autoload
 (defun kb-validate-kb ()
