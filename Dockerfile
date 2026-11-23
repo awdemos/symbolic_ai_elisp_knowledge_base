@@ -11,9 +11,8 @@ COPY docs/ ./docs/
 # Do not trust bytecode from the build context or an earlier stage.
 RUN find lisp -type f -name '*.elc' -delete
 
-# The legacy kb-system.el is not loaded by the main API and has a pre-existing
-# parse error. Compile the active modules, then run the complete ERT runner.
-RUN make test LISP_FILES="$(find lisp -maxdepth 1 -type f -name '*.el' ! -name 'kb-system.el' -print)"
+# Compile every module, then run the complete ERT runner.
+RUN make test
 
 FROM alpine:3.23
 

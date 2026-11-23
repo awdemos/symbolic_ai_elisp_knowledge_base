@@ -175,11 +175,7 @@ The standard Make target is:
 make test
 ```
 
-`make test` first byte-compiles every `lisp/*.el`. That compile phase currently stops at the legacy `lisp/kb-system.el`, which is not loaded by the main API and has an unmatched parenthesis at line 140. To compile the active modules and run the same complete ERT suite, use the container builder's command:
-
-```bash
-make test LISP_FILES="$(find lisp -maxdepth 1 -type f -name '*.el' ! -name 'kb-system.el' -print)"
-```
+`make test` byte-compiles every `lisp/*.el`, including the legacy `lisp/kb-system.el`, and runs the complete ERT suite. Use `make clean && make test` for a clean build. The legacy module compiles without byte-compiler warnings; existing warnings in other modules are documented in `STATUS.md`.
 
 Other development targets:
 
@@ -198,13 +194,13 @@ docker build -t symbolic-kb .
 docker run --rm symbolic-kb
 ```
 
-Both stages use Alpine 3.23. The builder copies `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/`, removes any bytecode from the build context, compiles the active modules, and runs the complete ERT suite. The production image retains the source, tests, and documentation and runs as the non-root `kbuser` account. Make is installed only in the builder; production retains the Emacs runtime.
+Both stages use Alpine 3.23. The builder copies `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/`, removes any bytecode from the build context, compiles every module with the unfiltered `make test` target, and runs the complete ERT suite. The production image retains the source, tests, and documentation and runs as the non-root `kbuser` account. Make is installed only in the builder; production retains the Emacs runtime.
 
-The default command initializes the knowledge base, performs an assertion and query, prints the query result and system status, and exits. The short-lived batch image intentionally has no Docker healthcheck. Alpine 3.23 was not pulled for this update because Docker and Podman were unavailable. The actual image build still requires verification with a working container runtime.
+The default command initializes the knowledge base, performs an assertion and query, prints the query result and system status, and exits. The short-lived batch image intentionally has no Docker healthcheck. The actual image build still requires verification with a working container runtime. Current Docker and Podman blockers and the completed static checks are documented in `STATUS.md`; no image build is claimed.
 
 ## Current limitations
 
-- The legacy `lisp/kb-system.el` parse error affects `make compile` and the unfiltered `make test` target. The direct ERT runner and the filtered builder command cover all 59 tests.
+- Byte compilation still reports existing warnings in modules other than the repaired legacy module. These warnings are not suppressed; see `STATUS.md`.
 - Incremental persistence writes full snapshots, and merge-load currently replaces state, as described above.
 - The suite exercises core queries, microtheories, default reasoning, temporal behavior, validation, and persistence. Advanced inference workers, RDF import/export, caching, and legacy compatibility do not have comprehensive end-to-end coverage.
 - The container default is a batch smoke command, not a network service or long-running database daemon.

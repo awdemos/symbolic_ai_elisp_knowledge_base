@@ -9,7 +9,7 @@ This file provides repository-specific guidance for agents working on the Symbol
 - All microtheory tests are enabled and included in the 59-test result.
 - Persistence tests are enabled, including save/load, restore rollback, backups, incremental saves, auto-save, and directory sync behavior.
 - `kb-init` can be called repeatedly. It clears facts and transient state and ensures the standard microtheories exist.
-- Legacy `lisp/kb-system.el` has an unmatched parenthesis at line 140. The main API does not load this file. It currently prevents unfiltered `make compile` and `make test` from completing their byte-compilation phase.
+- Legacy `lisp/kb-system.el` parses and byte-compiles without compiler warnings. The standard unfiltered `make clean && make test` path compiles every module and runs all 59 tests.
 
 ## Running Tests
 
@@ -38,11 +38,13 @@ The standard Make target is:
 make test
 ```
 
-Because `make test` depends on byte-compiling every `lisp/*.el`, it currently stops at the legacy `kb-system.el` parse error. Compile the active modules and run the complete ERT suite with the same command used by the Docker builder:
+Run the complete standard build from a clean state:
 
 ```bash
-make test LISP_FILES="$(find lisp -maxdepth 1 -type f -name '*.el' ! -name 'kb-system.el' -print)"
+make clean && make test
 ```
+
+This byte-compiles every `lisp/*.el`, including the legacy module, before running all 59 tests. Existing compiler warnings in other modules remain visible and are summarized in `STATUS.md`.
 
 Do not skip failing ERT tests or describe test failures as the normal suite result.
 
@@ -125,7 +127,7 @@ lisp/
   kb-cache.el
   kb-debugger.el
   kb-testing.el
-  kb-system.el          Legacy module with a known parse error
+  kb-system.el          Legacy compatibility module
 test/
   run-tests.el          Complete test loader
   test-*.el             ERT suites and inheritance demonstration
@@ -166,11 +168,11 @@ docker build -t symbolic-kb .
 docker run --rm symbolic-kb
 ```
 
-The Dockerfile uses Alpine 3.23 and copies the actual `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/` paths. The build context excludes bytecode, local runtimes, and generated caches. Its builder deletes any copied `.elc` files, uses the filtered `LISP_FILES` command above, and runs all ERT tests. The production stage retains the full Lisp source tree and Emacs runtime without Make, initializes only implemented APIs, and runs as `kbuser`. The short-lived batch image has no Docker healthcheck. Alpine 3.23 was not pulled because Docker and Podman were unavailable, so the actual image build still requires runtime verification.
+The Dockerfile uses Alpine 3.23 and copies the actual `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/` paths. The build context excludes bytecode, local runtimes, and generated caches. Its builder deletes any copied `.elc` files, runs the standard unfiltered `make test` target, and runs all ERT tests. The production stage retains the full Lisp source tree and Emacs runtime without Make, initializes only implemented APIs, and runs as `kbuser`. The short-lived batch image has no Docker healthcheck. Static Dockerfile checks passed, but Docker and Podman runtime blockers prevented image verification. See `STATUS.md`; no image build is claimed.
 
 ## Known Limitations
 
-1. Legacy `kb-system.el` has the parse error described above. Do not hide this by claiming the unfiltered byte-compilation target succeeds.
+1. Byte compilation reports existing warnings in modules other than `kb-system.el`. They remain visible and are summarized in `STATUS.md`.
 2. Incremental persistence writes full snapshots, and merge-load currently replaces state.
 3. Advanced inference workers, RDF import/export, caching, and legacy compatibility lack comprehensive end-to-end test coverage.
 4. The default container command is a batch initialization and query smoke check, not a long-running service.
@@ -180,7 +182,7 @@ The Dockerfile uses Alpine 3.23 and copies the actual `lisp/`, `test/`, `Makefil
 - Keep changes within the requested scope.
 - Reconcile docstrings and documentation with current behavior.
 - Run all 59 ERT tests with zero unexpected results.
-- Run byte compilation where applicable and report existing legacy failures accurately.
+- Run byte compilation where applicable and report remaining warnings accurately.
 - Check `git diff --check` and review generated `.elc` files before staging.
 - Do not claim a Docker build passed unless a working runtime completed it.
 
