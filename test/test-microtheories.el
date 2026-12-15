@@ -28,10 +28,10 @@
   
   ;; Facts should be isolated
   (in-microtheory Mt1
-    (should (equal t (kb-fact-object (car (kb-query 'God 'exists)))))
+    (should (equal '(t) (kb-query 'God 'exists))))
   
   (in-microtheory Mt2
-    (should (equal nil (kb-fact-object (car (kb-query 'God 'exists))))))
+    (should (equal '(nil) (kb-query 'God 'exists)))))
 
 (ert-deftest test-microtheory-inheritance ()
   "Test that child microtheories inherit from parents."
@@ -44,7 +44,7 @@
   
   (in-microtheory ChildMt
     ;; Should inherit from parent
-    (should (member 'inherited (mapcar #'kb-fact-object (kb-query 'base 'fact))))))
+    (should (member 'inherited (mapcar #'kb-fact-object (kb-query-with-inheritance 'base 'fact))))))
 
 (ert-deftest test-multiple-microtheory-parents ()
   "Test microtheories with multiple parents."
@@ -60,7 +60,7 @@
     (kb-assert 'fact2 'source 'parent2))
   
   (in-microtheory ChildMt
-    (should (member 'parent1 (mapcar #'kb-fact-object (kb-query 'fact1 'source))))
-    (should (member 'parent2 (mapcar #'kb-fact-object (kb-query 'fact2 'source))))))
+    (should (member 'parent1 (mapcar #'kb-fact-object (kb-query-with-inheritance 'fact1 'source))))
+    (should (member 'parent2 (mapcar #'kb-fact-object (kb-query-with-inheritance 'fact2 'source))))))
 
 ;;; test-microtheories.el ends here

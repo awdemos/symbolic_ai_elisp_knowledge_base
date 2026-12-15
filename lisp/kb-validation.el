@@ -361,8 +361,6 @@ If SHOULD-EXIST is nil, validates it doesn't exist."
 
 ;;; Macro and Helper Functions
 
-(message "About to define kb-with-validation macro")
-
 (defmacro kb-with-validation (function-name params &rest body)
   "Execute BODY with validation enabled.
 FUNCTION-NAME is the name of the function being validated.
@@ -504,8 +502,6 @@ Returns t if valid, signals error otherwise."
   (message "  Strict mode: %s" kb-validation-strict-mode)
   (message "  Max recursion depth: %d" kb-validation-max-recursion-depth)
   (message "  Current depth: %d" kb-validation-current-depth))
-
-(message "Reached end of kb-validation.el")
 
 (provide 'kb-validation)
 ;;; kb-validation.el ends here
