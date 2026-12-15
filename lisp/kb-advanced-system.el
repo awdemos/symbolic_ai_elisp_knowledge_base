@@ -138,7 +138,8 @@ MT specifies the microtheory to retract from."
              (facts (kb-query-with-inheritance subject predicate mt)))
         (dolist (fact facts)
           (when (equal (kb-fact-object fact) object)
-            (kb-remove-fact fact)))))))
+            (kb-retract-fact subject predicate object
+                             (kb-fact-microtheory fact))))))))
 
 ;;;###autoload
 (defun kb-query (subject predicate &optional mt)
@@ -518,23 +519,9 @@ If MERGE-P is true, merge with existing data instead of replacing."
     (kb-persist-save backup-file)
     (message "KB backed up to %s" backup-file)))
 
-;;;###autoload
-(defun kb-incremental-save (filename)
-  "Save only changed data since last full save."
-  (interactive "FSave incremental KB to: ")
-  (kb-incremental-save filename))
-
-;;;###autoload
-(defun kb-auto-save-enable (interval filename)
-  "Enable automatic saving every INTERVAL seconds to FILENAME."
-  (interactive "nAuto-save interval (seconds): \nFAuto-save file: ")
-  (kb-auto-save-enable interval filename))
-
-;;;###autoload
-(defun kb-auto-save-disable ()
-  "Disable automatic saving."
-  (interactive)
-  (kb-auto-save-disable))
+;; NOTE: kb-incremental-save, kb-auto-save-enable, and kb-auto-save-disable
+;; are provided by kb-persistence.el (required above). Duplicate wrappers
+;; here previously shadowed them with self-recursive bodies; removed.
 
 ;;;###autoload
 (defun kb-validate-kb ()

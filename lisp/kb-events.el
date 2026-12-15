@@ -213,11 +213,11 @@ MT is the microtheory where the relation holds."
 ;;;###autoload
 (defun kb-get-event-relations (event-id)
   "Get all relations involving an event.
-EVENT-ID is the event ID."
+EVENT-ID is the event ID (compared with equal, not eq, since IDs are strings)."
   (let ((relations nil))
     (maphash (lambda (key relation)
-               (when (or (eq (kb-event-relation-from-event relation) event-id)
-                         (eq (kb-event-relation-to-event relation) event-id))
+               (when (or (equal (kb-event-relation-from-event relation) event-id)
+                         (equal (kb-event-relation-to-event relation) event-id))
                  (push relation relations)))
              kb-event-relations)
     relations))
@@ -255,33 +255,36 @@ PROCESS-NAME is the identifier of the process."
 
 ;;;###autoload
 (defun kb-event-before-p (event-id-1 event-id-2)
-  "Check if EVENT-ID-1 occurs before EVENT-ID-2."
+  "Check if EVENT-ID-1 occurs before EVENT-ID-2 (relation to-event must be EVENT-ID-2)."
   (let ((relations (kb-get-event-relations event-id-1))
         (before-p nil))
     (dolist (relation relations)
-      (when (eq (kb-event-relation-relation-type relation) :event-before)
+      (when (and (eq (kb-event-relation-relation-type relation) :event-before)
+                 (equal (kb-event-relation-to-event relation) event-id-2))
         (setq before-p t)))
     before-p))
 
 ;;;###autoload
 (defun kb-event-after-p (event-id-1 event-id-2)
-  "Check if EVENT-ID-1 occurs after EVENT-ID-2."
+  "Check if EVENT-ID-1 occurs after EVENT-ID-2 (relation to-event must be EVENT-ID-2)."
   (let ((relations (kb-get-event-relations event-id-1))
         (after-p nil))
     (dolist (relation relations)
-      (when (eq (kb-event-relation-relation-type relation) :event-after)
+      (when (and (eq (kb-event-relation-relation-type relation) :event-after)
+                 (equal (kb-event-relation-to-event relation) event-id-2))
         (setq after-p t)))
     after-p))
 
 ;;;###autoload
 (defun kb-events-overlap-p (event-id-1 event-id-2)
-  "Check if EVENT-ID-1 overlaps temporally with EVENT-ID-2."
+  "Check temporal overlap: intervals intersect iff neither ends before the other starts."
   (let ((event-1 (kb-get-event event-id-1))
         (event-2 (kb-get-event event-id-2)))
-    (and (kb-event-start-time event-1) (kb-event-start-time event-2)
+    (and event-1 event-2
+         (kb-event-start-time event-1) (kb-event-start-time event-2)
          (kb-event-end-time event-1) (kb-event-end-time event-2)
-         (or (time-less-p (kb-event-end-time event-1) (kb-event-start-time event-2))
-             (time-less-p (kb-event-end-time event-2) (kb-event-start-time event-1))))))
+         (not (time-less-p (kb-event-end-time event-1) (kb-event-start-time event-2)))
+         (not (time-less-p (kb-event-end-time event-2) (kb-event-start-time event-1))))))
 
 ;;; Event Status
 

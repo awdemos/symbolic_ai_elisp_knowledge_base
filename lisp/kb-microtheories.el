@@ -240,6 +240,10 @@ If LOCAL-P is t, the fact won't be inherited by child microtheories."
         ;; Add to microtheory fact store
         (puthash subject (cons fact facts) (kb-microtheory-facts mt))
         
+        ;; Invalidate any cached query results keyed on this subject (cache optional)
+        (when (fboundp 'kb-cache-invalidate-subject)
+          (kb-cache-invalidate-subject subject))
+        
         ;; Mark as local if specified
         (when local-p
           (puthash (list subject predicate object) t (kb-microtheory-local-facts mt)))
@@ -287,7 +291,10 @@ If LOCAL-P is t, the fact won't be inherited by child microtheories."
                         facts)))
         (if remaining
             (puthash subject remaining (kb-microtheory-facts mt))
-          (remhash subject (kb-microtheory-facts mt))))
+          (remhash subject (kb-microtheory-facts mt)))
+        ;; Invalidate any cached query results keyed on this subject (cache optional)
+        (when (fboundp 'kb-cache-invalidate-subject)
+          (kb-cache-invalidate-subject subject)))
       
       ;; Retract from TMS
       (kb-tms-retract-fact subject predicate object mt-name))))
