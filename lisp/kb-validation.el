@@ -249,6 +249,22 @@ If SHOULD-EXIST is nil, validates it doesn't exist."
     t)
   t)
 
+(defun kb-validate-create-microtheory-params (name parent-mts)
+  "Validate parameters for kb-create-microtheory."
+  (kb-validate-microtheory-params name parent-mts))
+
+(defun kb-validate-add-rule-params (name premises conclusion &optional priority temporal-p mt)
+  "Validate parameters for kb-add-rule."
+  (kb-validate-rule-params name premises conclusion priority temporal-p mt))
+
+(defun kb-validate-create-event-params (event-type &rest properties)
+  "Validate parameters for kb-create-event."
+  (kb-validate-event-params event-type properties))
+
+(defun kb-validate-add-event-relation-params (relation-type from-event to-event &optional strength)
+  "Validate parameters for kb-add-event-relation."
+  (kb-validate-event-relation-params relation-type from-event to-event strength))
+
 (defun kb-validate-rule-params (name premises conclusion &optional priority temporal-p mt)
   "Validate parameters for creating a rule."
   (kb-validate-rule-name name)
@@ -353,15 +369,21 @@ FUNCTION-NAME is the name of the function being validated.
 PARAMS are the parameters to validate.
 BODY is the code to execute if validation passes.
 
-Looks up a validator function named kb-validate-<function-name>-params
-and calls it with PARAMS before executing BODY."
-  (message "Defining kb-with-validation macro")
-  `(progn
-     (when kb-validation-enabled
-       (let ((validator-fn (intern-soft (format "kb-validate-%s-params" ',function-name))))
-         (when validator-fn
-           (apply validator-fn ,params))))
-     ,@body))
+Looks up a validator function named kb-validate-<short>-params, where
+<short> is FUNCTION-NAME with a leading \"kb-\" stripped, and calls it
+with PARAMS before executing BODY. Call sites pass the full public name
+(e.g. kb-assert); the short form matches the defined validators
+(e.g. kb-validate-assert-params)."
+  (let* ((fn-name (symbol-name function-name))
+         (short-name (if (string-prefix-p "kb-" fn-name)
+                         (substring fn-name 3)
+                       fn-name)))
+    `(progn
+       (when kb-validation-enabled
+         (let ((validator-fn (intern-soft (format "kb-validate-%s-params" ,short-name))))
+           (when validator-fn
+             (apply validator-fn ,params))))
+       ,@body)))
 
 (defun kb-validation-error-handler (error-type error-data)
   "Handle validation errors with user-friendly messages and suggestions."

@@ -14,6 +14,14 @@ import re
 from typing import List, Dict, Any
 from datetime import datetime
 
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9_-]+$", re.ASCII)
+
+def _safe_symbol(value, name: str) -> str:
+    """Reject values that are not safe Elisp symbols (injection guard)."""
+    if not isinstance(value, str) or not _SAFE_SYMBOL_RE.match(value):
+        raise ValueError(f"{name} is not a safe symbol: {value!r}")
+    return value
+
 class KBFact:
     """Simple representation of a KB fact."""
     def __init__(self, subject: str, predicate: str, obj: Any, 
@@ -71,9 +79,11 @@ def extract_facts_simple(text: str, microtheory: str = None) -> List[KBFact]:
 
 def format_elisp_fact(fact: KBFact) -> str:
     """Convert a KBFact to Elisp kb-assert format."""
+    subject = _safe_symbol(fact.subject, "subject")
+    predicate = _safe_symbol(fact.predicate, "predicate")
     # Format object based on type
     if isinstance(fact.object, str):
-        obj_str = f"'{fact.object}"
+        obj_str = f"'{_safe_symbol(fact.object, 'object')}"
     elif isinstance(fact.object, bool):
         obj_str = "t" if fact.object else "nil"
     elif isinstance(fact.object, (int, float)):
@@ -82,7 +92,7 @@ def format_elisp_fact(fact: KBFact) -> str:
         obj_str = f"'{fact.object}"
     
     # Build the assertion
-    assertion = f"(kb-assert '{fact.subject} '{fact.predicate} {obj_str}"
+    assertion = f"(kb-assert '{subject} '{predicate} {obj_str}"
     
     # Add certainty if not 1.0
     if fact.certainty != 1.0:
@@ -90,9 +100,9 @@ def format_elisp_fact(fact: KBFact) -> str:
     
     # Add microtheory if specified and certainty was added
     if fact.microtheory and fact.certainty != 1.0:
-        assertion += f" nil '{fact.microtheory}"
+        assertion += f" nil '{_safe_symbol(fact.microtheory, 'microtheory')}"
     elif fact.microtheory:
-        assertion += f" nil nil '{fact.microtheory}"
+        assertion += f" nil nil '{_safe_symbol(fact.microtheory, 'microtheory')}"
     
     assertion += ")"
     return assertion
@@ -114,10 +124,11 @@ def generate_elisp_file(facts: List[KBFact], output_file: str, microtheory: str 
         
         # Create microtheory if specified
         if microtheory:
-            f.write(f";; Create and switch to microtheory {microtheory}\n")
-            f.write(f"(unless (kb-get-microtheory '{microtheory})\n")
-            f.write(f"  (kb-create-microtheory '{microtheory} 'CommonSenseMt))\n\n")
-            f.write(f"(in-microtheory {microtheory}\n")
+            mt = _safe_symbol(microtheory, "microtheory")
+            f.write(f";; Create and switch to microtheory {mt}\n")
+            f.write(f"(unless (kb-get-microtheory '{mt})\n")
+            f.write(f"  (kb-create-microtheory '{mt} 'CommonSenseMt))\n\n")
+            f.write(f"(in-microtheory {mt}\n")
             indent = "  "
         else:
             indent = ""
@@ -136,7 +147,7 @@ def generate_elisp_file(facts: List[KBFact], output_file: str, microtheory: str 
         # Trigger reasoning
         f.write(";; Perform reasoning to infer additional facts\n")
         if microtheory:
-            f.write(f"(in-microtheory {microtheory}\n")
+            f.write(f"(in-microtheory {_safe_symbol(microtheory, 'microtheory')}\n")
             f.write("  (kb-reason))\n")
         else:
             f.write("(kb-reason)\n")

@@ -45,9 +45,9 @@ If INCREMENTAL-P is true, save only changes since last save."
   (kb-with-error-recovery
     ;; Validate inputs
     (unless (stringp filename)
-      (signal 'kb-validation-error '("Filename must be a string")))
+      (signal 'kb-validation-error (list "Filename must be a string")))
     (when (string= filename "")
-      (signal 'kb-validation-error '("Filename cannot be empty")))
+      (signal 'kb-validation-error (list "Filename cannot be empty")))
     
     ;; Check if directory exists and is writable
     (let ((dir (file-name-directory filename)))
@@ -106,9 +106,9 @@ If MERGE-P is true, merge with existing data instead of replacing."
   (kb-with-error-recovery
     ;; Validate inputs
     (unless (stringp filename)
-      (signal 'kb-validation-error '("Filename must be a string")))
+      (signal 'kb-validation-error (list "Filename must be a string")))
     (when (string= filename "")
-      (signal 'kb-validation-error '("Filename cannot be empty")))
+      (signal 'kb-validation-error (list "Filename cannot be empty")))
     
     ;; Validate file existence and readability
     (unless (file-exists-p filename)
@@ -130,6 +130,12 @@ If MERGE-P is true, merge with existing data instead of replacing."
           (setq data 
                 (with-temp-buffer
                   (insert-file-contents filename)
+                  ;; Guard against reader-macro evaluation: KB files must be
+                  ;; plain data. Reject any #. / #= / function-reading dispatch
+                  ;; before read() can evaluate it.
+                  (when (search-forward "#." nil nil t)
+                    (signal 'kb-validation-error
+                            (list "Refusing to load file containing reader-macro dispatch #." filename)))
                   (condition-case parse-err
                       (read (current-buffer))
                     (invalid-read-syntax 

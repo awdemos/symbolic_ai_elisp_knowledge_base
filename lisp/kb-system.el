@@ -112,13 +112,14 @@ Returns a list of binding lists, where each binding is a list of (variable . val
               ;; Try to bind variables to facts
               (dolist (fact all-facts)
                 (let ((new-binding nil))
-                  ;; Check if fact matches pattern
-                  (when (or (not variable-subject)
-                              (equal (kb-system-fact-subject fact) variable-subject))
-                              (not variable-predicate)
-                              (equal (kb-system-fact-predicate fact) variable-predicate))
-                              (not variable-object)
-                              (equal (kb-system-fact-object fact) variable-object))
+                  ;; Check if fact matches pattern: each present variable must
+                  ;; equal the fact's corresponding component.
+                  (when (and (or (not variable-subject)
+                                 (equal (kb-system-fact-subject fact) variable-subject))
+                             (or (not variable-predicate)
+                                 (equal (kb-system-fact-predicate fact) variable-predicate))
+                             (or (not variable-object)
+                                 (equal (kb-system-fact-object fact) variable-object)))
                     (setq new-binding t))
                   ;; Extend existing bindings
                   (dolist (binding bindings)
@@ -136,8 +137,7 @@ Returns a list of binding lists, where each binding is a list of (variable . val
                       (push (cons (cons variable-subject (cons variable-predicate variable-object)) binding) new-bindings))))
               (setq bindings new-bindings)))
           ;; Constant premise - no matching needed
-          bindings))
-    bindings))
+          bindings))))
 
 (defun kb-system-get-all-facts ()
   "Get all facts from the knowledge base."

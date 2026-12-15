@@ -11,9 +11,18 @@ Usage:
 
 import argparse
 import os
+import re
 import sys
 from typing import List, Optional
 from datetime import datetime
+
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9_-]+$", re.ASCII)
+
+def _safe_symbol(value, name: str) -> str:
+    """Reject values that are not safe Elisp symbols (injection guard)."""
+    if not isinstance(value, str) or not _SAFE_SYMBOL_RE.match(value):
+        raise ValueError(f"{name} is not a safe symbol: {value!r}")
+    return value
 
 try:
     import outlines
@@ -71,7 +80,10 @@ Use simple names with underscores. Use dash-separated predicates.
 
 def format_elisp_fact(fact: KBFact, microtheory: str = None) -> str:
     """Convert KBFact to Elisp kb-assert format."""
-    assertion = f"(kb-assert '{fact.subject} '{fact.predicate} '{fact.object}"
+    subject = _safe_symbol(fact.subject, "subject")
+    predicate = _safe_symbol(fact.predicate, "predicate")
+    obj = _safe_symbol(fact.object, "object")
+    assertion = f"(kb-assert '{subject} '{predicate} '{obj}"
     if fact.certainty != 0.9:
         assertion += f" {fact.certainty}"
     assertion += ")"
@@ -86,9 +98,10 @@ def generate_elisp_file(facts: List[KBFact], output_file: str, microtheory: str 
         f.write("(unless (boundp 'kb-current-mt) (kb-init))\n\n")
         
         if microtheory:
-            f.write(f"(unless (kb-get-microtheory '{microtheory})\n")
-            f.write(f"  (kb-create-microtheory '{microtheory} 'CommonSenseMt))\n\n")
-            f.write(f"(in-microtheory {microtheory}\n")
+            mt = _safe_symbol(microtheory, "microtheory")
+            f.write(f"(unless (kb-get-microtheory '{mt})\n")
+            f.write(f"  (kb-create-microtheory '{mt} 'CommonSenseMt))\n\n")
+            f.write(f"(in-microtheory {mt}\n")
             indent = "  "
         else:
             indent = ""
