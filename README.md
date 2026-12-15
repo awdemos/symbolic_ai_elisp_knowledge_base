@@ -2,6 +2,8 @@
 
 Symbolic AI knowledge base system in Emacs Lisp with microtheories, truth maintenance, temporal logic, and data generation capabilities.
 
+> **Disclaimer**: Cyc is intellectual property of Cycorp, Inc. This project is completely unrelated to Cycorp, Inc. and its Cyc products, and is not affiliated with, endorsed by, or connected to Cycorp, Inc. in any way.
+
 > **⚠️ DEVELOPMENT STATUS**: This system is under active development. Several features are experimental or have known issues. See [Current Status](#current-status) and [Known Issues](#known-issues) below. The authoritative, up-to-date test/known-issue account lives in [AGENTS.md](AGENTS.md).
 
 ## Current Status
