@@ -1,498 +1,194 @@
-# AGENTS.md - Coding Guidelines for Repository
+# AGENTS.md: Coding Guidelines
 
-This document provides coding guidelines and instructions for AI agents working on this Symbolic AI Knowledge Base project.
+This file provides repository-specific guidance for agents working on the Symbolic AI Knowledge Base.
 
-## Quick Start: Running Tests
+## Current Status
 
-### Running a Single Test
+- The main API is `lisp/kb-advanced-system.el`.
+- The complete runner loads 71 ERT tests. GNU Emacs 30.2 reports 71 results as expected and 0 unexpected.
+- All microtheory tests are enabled and included in the 71-test result.
+- Persistence tests are enabled, including save/load, restore rollback, backups, incremental saves, auto-save, and directory sync behavior.
+- `kb-init` can be called repeatedly. It clears facts and transient state and ensures the standard microtheories exist.
+- Legacy `lisp/kb-system.el` parses and byte-compiles without compiler warnings. The standard unfiltered `make clean && make test` path compiles every module and runs all 71 tests.
 
-```bash
-# Method 1: Direct Emacs batch mode
-emacs --batch --eval "(progn (setq load-path (cons \"$(pwd)/lisp\" load-path)) (require 'kb-advanced-system) (kb-init) (ert-run-test (ert-get-test 'test-basic-assert-query)))"
+## Running Tests
 
-# Method 2: Using the test runner
-emacs --batch --eval "(progn (setq load-path (cons \"$(pwd)/lisp\" load-path)) (load \"test/run-tests.el\") (ert-run-tests-batch))"
-
-# Method 3: Load specific test files
-emacs --batch -l test/test-core.el -f ert-run-tests-batch-and-exit
-```
-
-### Running All Tests
+Run all 71 ERT tests from the repository root:
 
 ```bash
-emacs --batch -l test/run-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q -batch -L lisp -l test/run-tests.el -f ert-run-tests-batch-and-exit
 ```
 
-### Running Specific Test Suites
+Run one named test after loading the complete runner:
 
 ```bash
-# Run only core tests
-emacs --batch -l test/run-tests.el --eval "(ert-select-tests-set '(test-basic-assert-query test-multiple-facts test-kb-init))" -f ert-run-tests-batch
-
-# Run specific test by name
-emacs --batch -l test/test-core.el --eval "(ert-run-test (ert-get-test 'test-basic-assert-query))"
+emacs -Q -batch -L lisp -l test/run-tests.el \
+  --eval "(ert-run-tests-batch-and-exit 'test-basic-assert-query)"
 ```
 
-### Debugging Test Failures
+Run one ERT test file directly:
 
 ```bash
-# Run test with verbose output
-emacs --batch -l test/test-core.el --eval "(progn (setq ert-verbosity 2) (ert-run-test (ert-get-test 'test-basic-assert-query)))"
-
-# Check test output in *Messages* buffer
-emacs --batch -l test/test-core.el --eval "(progn (ert-run-test (ert-get-test 'test-basic-assert-query)) (message \"Test completed\"))"
+emacs -Q -batch -L lisp -l test/test-core.el -f ert-run-tests-batch-and-exit
 ```
 
----
-
-## Code Style Guidelines
-
-### File Structure
-
-```
-symbolic_ai_elisp_knowledge_base/
-├── lisp/                 # Core Lisp modules
-│   ├── kb-advanced-system.el    # Main API (requires all other modules)
-│   ├── kb-microtheories.el      # Microtheory/context management
-│   ├── kb-persistence.el          # Save/load functionality
-│   ├── kb-validation.el          # Input validation and error handling
-│   ├── kb-tms.el                # Truth Maintenance System
-│   ├── kb-nonmonotonic.el       # Default reasoning
-│   ├── kb-events.el              # Event reification
-│   ├── kb-inference-engine.el    # Layered inference engine
-│   ├── kb-rdf.el                # RDF/OWL import/export
-│   ├── kb-cache.el              # Query caching
-│   ├── kb-debugger.el           # Debugging tools
-│   ├── kb-testing.el            # Testing framework
-│   └── kb-system.el             # Legacy compatibility
-├── test/                  # Test suite
-│   ├── run-tests.el            # Main test runner
-│   ├── test-core.el            # Core functionality tests
-│   ├── test-microtheories.el   # Microtheory tests (temporarily skipped due to corruption)
-│   ├── test-inheritance.el       # Inheritance tests
-│   ├── test-kb-persistence.el  # Persistence tests (14 failures from incomplete features)
-│   ├── test-simple-persistence.el
-│   ├── test-nonmonotonic.el     # Default reasoning tests
-│   └── test-temporal.el        # Temporal reasoning tests
-├── examples/              # Usage examples
-│   ├── basic-usage.el
-│   └── validation-demo.el
-└── build/               # Build automation
-    ├── Dockerfile          # Container build
-    ├── Makefile            # Build targets
-    └── dagger.py          # Dagger build automation
-```
-
-### File Header Format (REQUIRED)
-
-Every `.el` file MUST start with this exact header format:
-
-```elisp
-;;; filename.el --- Brief Description
-;; -*- lexical-binding: t; -*-
-
-;; Author: AI Assistant
-;; Keywords: relevant, keywords, here
-;; Version: X.Y
-
-;;; Commentary:
-
-;; Detailed multi-line description of what this file does.
-;; Can include examples, usage notes, or implementation details.
-
-;;; Code:
-
-(require 'necessary-libraries)
-
-... code ...
-
-(provide 'filename)
-;;; filename.el ends here
-```
-
-**Important**: The `;; -*- lexical-binding: t; -*-` line MUST be the second line (after the title line).
-
-### Imports and Requires
-
-```elisp
-;;; Correct: Explicit requires at file top
-(require 'cl-lib)
-(require 'kb-validation)
-(require 'kb-microtheories)
-
-;;; Wrong: Duplicate or missing requires
-;; Don't: (require 'kb-validation) multiple times in same file
-;; Don't: Forget to require dependencies used in code
-```
-
-### Naming Conventions
-
-#### Variable Names
-- Use descriptive names: `kb-current-mt`, `kb-microtheories`, not `mt`, `mts`
-- Constants: `kb-max-depth`, `kb-default-priority` (kebab-case)
-- Internal functions: `kb--internal-function` (double dash prefix)
-- Hash tables: `kb-facts`, `kb-events` (not `facts`, `events`)
-
-#### Function Names
-- Exported functions: `kb-assert`, `kb-query`, `kb-create-microtheory` (lowercase, no double dash)
-- Internal functions: `kb--match-premises`, `kb--validate-structure`
-- Predicate functions: `kb-microtheory-p`, `kb-fact-subject` (use `-p` suffix for predicates)
-
-#### Structure Accessors
-For cl-defstruct structures:
-- Use `kb-structure-name-fieldname` format
-- Example: `kb-fact-subject`, `kb-fact-predicate`, `kb-fact-object`
-
-### Code Formatting
-
-```elisp
-;;; Correct: Proper indentation and spacing
-(defun kb-example-function (arg1 arg2)
-  "Brief description."
-  (let ((var1 value1))
-    (when (condition-p var1 arg1)
-      (do-something var1 arg2))))
-
-;;; Wrong: Inconsistent indentation or spacing
-(defun kb-example-function (arg1 arg2)
-  "Brief description."
-(let((var1 value1))
-(when(condition-p var1 arg1)
-(do-something var1 arg2)))
-```
-
-**Formatting Rules:**
-- Use 2-space indentation for top-level forms
-- Use 4-space indentation inside let forms
-- Add blank line between top-level definitions
-- Add space after opening parenthesis, before closing: `(when (condition` not `(when(condition`
-- Limit lines to ~80 characters when possible
-
-### Type Safety
-
-```elisp
-;;; NEVER use type suppression
-;;; Wrong:
-(kb-assert 'Socrates 'is-a 'human)
-(kb-get-microtheory mt)  ; Suppresses type errors
-
-;;; Correct: Use proper type checking
-(defun kb-safe-function (value)
-  (if (kb-valid-type-p value)
-      value
-    (signal 'kb-type-error (list "Invalid type" value))))
-```
-
-### Error Handling
-
-```elisp
-;;; Use kb-with-validation macro for validation
-(kb-with-validation kb-create-microtheory (list name parent-mts)
-  (kb-with-error-recovery
-    ;; Implementation here
-    ))
-```
-
-### Documentation Comments
-
-```elisp
-;;; Good: Self-documenting code
-;; Calculate the square of a number
-(defun kb-square (x)
-  "Return X squared."
-  (* x x))
-
-;;; Avoid: Excessive inline comments
-(defun kb-square (x)  ; This squares the number
-  (* x x))  ; And returns the result
-```
-
-### Testing Guidelines
-
-```elisp
-;;; Test structure
-(ert-deftest test-name ()
-  "Brief description of what is being tested."
-  (kb-init)  ; Set up clean state
-  (let ((result (kb-assert 'Socrates 'is-a 'human)))
-    (should result)  ; Check that assertion succeeded
-    (should (kb-query 'Socrates 'is-a))))  ; Verify query works
-
-;;; Clean up after tests
-  (ert-deftest test-teardown ()
-  "Clean up KB state after tests."
-  (kb-clear))
-```
-
-### Performance Guidelines
-
-```elisp
-;;; Use hash tables for fast lookups
-(setq kb-index (make-hash-table :test 'equal))
-(puthash key value kb-index)
-
-;;; Avoid repeated calculations
-;; Use memoization for expensive operations
-(defun kb-expensive-function (x)
-  (let ((cache (make-hash-table :test 'equal)))
-    (or (gethash x cache)
-        (puthash x (calculate-result x) cache))))
-
-;;; Limit recursion depth
-(defconst kb-max-recursion-depth 100)
-```
-
-### Module Integration
-
-```elisp
-;;; Provide consistent API
-(provide 'kb-module-name)
-
-;;; Use prefix conventions for exported functions
-(kb-module-assert ...)    ; Core assertion
-(kb-module-create-...)    ; Creation functions
-(kb-module-query-...)     ; Query functions
-```
-
----
-
-## Error Handling Patterns
-
-### Validation Errors
-
-```elisp
-;;; Always use kb-with-validation macro
-(kb-with-validation kb-assert-fact (list subject predicate object)
-  (kb-with-error-recovery
-    ;; Implementation with proper validation
-    ))
-
-;;; User-friendly error messages
-(signal 'kb-validation-error 
-        (list "Subject must be a symbol" 
-              subject 
-              "Try using quote (quote foo) instead of plain symbol"))
-```
-
-### Graceful Degradation
-
-```elisp
-;;; When features fail, provide fallback behavior
-(defun kb-inference-with-fallback (query)
-  "Attempt inference, fall back to direct query on failure."
-  (condition-case err
-      (let ((result (kb-infer query)))
-        result)
-    (kb-inference-error
-      ;; Fallback: direct query
-      (kb-query query))))
-```
-
----
-
-## Agent Configuration
-
-### OpenCode Agent Settings
-
-When working in this repository, OpenCode agents (Sisyphus and similar) should:
-
-1. **Always check for AGENTS.md** before starting work
-2. **Follow the coding guidelines** in this file
-3. **Use provided test commands** for verification
-4. **Update AGENTS.md** when adding new patterns or conventions
-5. **Run diagnostics** after significant changes (lsp-diagnostics)
-
-### Model-Specific Settings
-
-For **Claude models** (like Sisyphus):
-- Model: claude-3.5-sonnet or claude-3.7-sonnet (latest recommended)
-- Settings location: `~/.config/` or equivalent
-- Ensure settings are loaded before starting
-
-For **OpenAI models**:
-- Model: gpt-4 or gpt-4-turbo
-- Configure appropriate settings for best results
-
-### Environment Variables
+The standard Make target is:
 
 ```bash
-# Set model path if using local models
-export MODEL_PATH="/path/to/model"
-
-# Enable verbose output for debugging
-export VERBOSE=1
-
-# Set test output format
-export TEST_OUTPUT=verbose
-```
-
----
-
-## Repository-Specific Notes
-
-### Known Issues
-
-1. **test-microtheories.el** - File corruption/encoding issues
-   - Status: Temporarily bypassed in run-tests.el
-   - Needs: Recreation with proper encoding or investigation
-
-2. **14 test failures in test-kb-persistence.el**
-   - Cause: Tests for incomplete features (auto-save, incremental save, etc.)
-   - Action: Either implement features or remove tests
-   - Impact: Not critical for system operation
-
-3. **All .el files now have lexical-binding declarations**
-   - Status: ✅ Completed
-   - Impact: Eliminates compilation warnings
-
-### Module Dependencies
-
-```
-kb-advanced-system.el (main API)
-├── kb-microtheories.el      (required)
-├── kb-persistence.el          (required)
-├── kb-validation.el          (required)
-├── kb-tms.el                (required)
-├── kb-nonmonotonic.el       (optional)
-├── kb-events.el              (optional)
-├── kb-inference-engine.el    (optional)
-├── kb-rdf.el                (optional)
-├── kb-cache.el              (optional)
-├── kb-debugger.el           (optional)
-└── kb-system.el             (legacy compatibility)
-```
-
-### Test Status
-
-```bash
-# Quick test status
-emacs --batch -l test/run-tests.el -f ert-run-tests-batch | grep "Ran"
-
-# Specific test status
-emacs --batch -l test/test-core.el -f ert-run-test (ert-get-test 'test-basic-assert-query) 2>&1 | tail -5
-```
-
----
-
-## Checklist for New Work
-
-Before committing changes, verify:
-
-- [ ] All files have `;; -*- lexical-binding: t; -*-` header
-- [ ] Code follows naming conventions
-- [ ] Error handling uses proper macros
-- [ ] New functions are documented
-- [ ] Tests pass (or are documented as known failures)
-- [ ] No compilation warnings
-- [ ] No linter errors
-
----
-
-## Build System
-
-### Available Commands
-
-```bash
-# Compile all .el files
-make compile
-
-# Run all tests
 make test
-
-# Docker build
-docker build -t symbolic-kb .
-
-# Dagger build
-dagger build
 ```
 
-### Docker Workflow
+Run the complete standard build from a clean state:
 
 ```bash
-# Build image
-docker build -t symbolic-kb .
-
-# Run tests in container
-docker run --rm symbolic-kb emacs --batch -l test/run-tests.el -f ert-run-tests-batch
-
-# Interactive development
-docker run -it -v $(pwd):/app symbolic-kb emacs
+make clean && make test
 ```
 
----
+This byte-compiles every `lisp/*.el`, including the legacy module, before running all 71 tests. Existing compiler warnings in other modules remain visible and are summarized in `STATUS.md`.
 
-## Quick Reference
+Do not skip failing ERT tests or describe test failures as the normal suite result.
 
-### Common Emacs Commands
+### Runner Coverage
+
+`test/run-tests.el` loads all ten test files:
+
+| File | ERT tests | Coverage |
+| --- | ---: | --- |
+| `test-core.el` | 5 | Initialization, assertion, objects returned by queries, status |
+| `test-kb-system.el` | 5 | Legacy assertion/query, bindings, mixed patterns, joins, no-match |
+| `test-microtheories.el` | 4 | Creation, inheritance, multiple parents, isolation |
+| `test-kb-persistence.el` | 28 | Round trips, rollback, settings, cache, TMS, backups, atomic save, sync |
+| `test-simple-persistence.el` | 3 | Basic persistence operations and status |
+| `test-nonmonotonic.el` | 4 | Defaults, exceptions, conflicts |
+| `test-temporal.el` | 4 | Temporal facts and bounds |
+| `test-fixed-components.el` | 10 | Query contracts, event IDs, validation, reasoning |
+| `test-hallucination.el` | 8 | Grounding, abstention, certainty, conflict handling |
+| `test-inheritance.el` | 0 | Load-time inheritance demonstration |
+
+`test-inheritance.el` executes a demonstration when loaded but does not define ERT tests.
+
+## API Contracts
+
+### Initialization and Facts
 
 ```elisp
-;; Evaluate expression in current buffer
-C-x C-e
-
-;; Load file
-M-x load-file
-
-;; Compile current buffer
-M-x byte-compile-file
-
-;; Run tests
-M-x ert-run-tests-interactively
-
-;; Show documentation
-C-h (describe-function)
+(require 'kb-advanced-system)
+(kb-init)
+(kb-assert 'Socrates 'is-a 'human)
+(kb-query 'Socrates 'is-a)  ; => (human)
 ```
 
-### Git Workflow
+`kb-query` returns a list of objects. `kb-query-with-inheritance` returns a list of `kb-fact` structs:
+
+```elisp
+(let ((facts (kb-query-with-inheritance 'Socrates 'is-a 'CommonSenseMt)))
+  (mapcar #'kb-fact-object facts))  ; => (human)
+```
+
+Do not treat objects returned by `kb-query` as fact structs. When passing all optional arguments to `kb-assert`, use certainty, temporal information, and microtheory in that order:
+
+```elisp
+(kb-assert 'Socrates 'profession 'philosopher 1.0 nil 'PhilosophyMt)
+```
+
+Create microtheories with a list of parents:
+
+```elisp
+(kb-create-microtheory 'PhilosophyMt '(CommonSenseMt))
+```
+
+### Persistence
+
+Persistence uses versioned s-expression files, not SQLite.
+
+- `kb-save` delegates to `kb-persist-save` and writes a complete state snapshot.
+- `kb-load` replaces current state and validates consistency. A failed load restores the prior live state.
+- Saves use a sibling temporary file, atomic rename, and parent-directory sync when a compatible `sync` executable is available.
+- Existing targets receive unique timestamped backups. Five backups are retained by default.
+- `kb-auto-save-enable` schedules cancelable periodic saves. `kb-auto-save-disable` cancels the timer.
+- `kb-incremental-save` delegates to `kb-persist-save` with the incremental flag. The serializer currently writes a full snapshot marked incremental, not a changed-items-only delta.
+- `(kb-load filename t)` currently replaces state rather than performing a separate merge.
+- Save directories must already exist and be writable.
+
+## Repository Layout
+
+```text
+lisp/
+  kb-advanced-system.el  Main public API
+  kb-structs.el         Shared structure definitions
+  kb-microtheories.el   Contexts, facts, and hierarchy management
+  kb-query-engine.el    Direct and inherited queries
+  kb-persistence.el     Serialization, restore, backups, and auto-save
+  kb-validation.el      Validation and error handling
+  kb-tms.el             Truth maintenance
+  kb-nonmonotonic.el    Default reasoning
+  kb-events.el          Events and temporal support
+  kb-inference-engine.el
+  kb-rdf.el
+  kb-cache.el
+  kb-debugger.el
+  kb-testing.el
+  kb-system.el          Legacy compatibility module
+test/
+  run-tests.el          Complete test loader
+  test-*.el             ERT suites and inheritance demonstration
+docs/                   Persistence, validation, and background documentation
+Dockerfile              Multi-stage build and non-root runtime image
+Makefile                Compilation, test, lint, and cleanup targets
+```
+
+## Emacs Lisp Style
+
+- Start files with a title line followed by `;; -*- lexical-binding: t; -*-`.
+- Use two-space indentation and standard Emacs Lisp formatting.
+- Use kebab-case names. Exported functions use names such as `kb-assert`; internal functions use `kb--` prefixes.
+- Require dependencies explicitly and avoid duplicate requires.
+- Define shared structures in `kb-structs.el` and use their generated accessors.
+- Document public functions with docstrings.
+- Use `kb-with-validation`, `kb-with-error-recovery`, and `condition-case` according to the surrounding module's existing patterns.
+- Add ERT regression coverage for behavior changes. Run the complete suite before committing.
+
+Example test structure:
+
+```elisp
+(ert-deftest test-basic-assert-query ()
+  "Test basic assertion and querying."
+  (kb-init)
+  (kb-assert 'Socrates 'is-a 'human)
+  (should (member 'human (kb-query 'Socrates 'is-a))))
+```
+
+## Build Commands
 
 ```bash
-# Check status
-git status
-
-# Stage all .el files
-git add lisp/*.el
-
-# Commit with conventional format
-git commit -m "fix: brief description"
-
-# View changes
-git diff HEAD
-
-# See commit history
-git log --oneline -10
+make compile
+make test
+make lint
+make clean
+docker build -t symbolic-kb .
+docker run --rm symbolic-kb
 ```
 
----
+The Dockerfile uses Alpine 3.23 and copies the actual `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/` paths. The build context excludes bytecode, local runtimes, and generated caches. Its builder deletes any copied `.elc` files, runs the standard unfiltered `make test` target, and runs all ERT tests. The production stage retains the full Lisp source tree and Emacs runtime without Make, initializes only implemented APIs, and runs as `kbuser`. The short-lived batch image has no Docker healthcheck. Static Dockerfile checks passed, but Docker and Podman runtime blockers prevented image verification. See `STATUS.md`; no image build is claimed.
 
-**Last Updated**: 2026-01-11
-**Maintained By**: OpenCode AI Agents
+## Known Limitations
 
-## Deployment
+1. Byte compilation reports existing warnings in modules other than `kb-system.el`. They remain visible and are summarized in `STATUS.md`.
+2. Incremental persistence writes full snapshots, and merge-load currently replaces state.
+3. Advanced inference workers, RDF import/export, caching, and legacy compatibility lack comprehensive end-to-end test coverage.
+4. The default container command is a batch initialization and query smoke check, not a long-running service.
 
-Observed deployment configuration:
+## Pre-Commit Checklist
 
-- Container (`Dockerfile`) — build with `docker build -t <image> .`
-- Makefile present — inspect `make help` or `make deploy`
-
-General redeploy process:
-
-1. Commit and push changes to the default branch.
-2. Trigger the relevant CI/CD pipeline or run the documented deploy command.
-3. If the project is served via GitHub Pages, the site redeploys automatically after the push.
-
-
-## Setup commands
-- Compile elisp: `make compile`
-- Run tests: `make test`
-- Run tests directly: `emacs --batch -l test/run-tests.el -f ert-run-tests-batch-and-exit`
-- Build Docker image: `docker build -t symbolic-kb .`
-
-## Code style
-- Emacs Lisp with `lexical-binding: t` in every `.el` file header
-- kebab-case names: `kb-current-mt`, exported `kb-assert`, internal `kb--internal`
-- Require dependencies explicitly; no duplicate requires
-- Use `kb-with-validation` for validation and `condition-case` for graceful fallbacks
-- Document every function with a docstring
+- Keep changes within the requested scope.
+- Reconcile docstrings and documentation with current behavior.
+- Run all 71 ERT tests with zero unexpected results.
+- Run byte compilation where applicable and report remaining warnings accurately.
+- Check `git diff --check` and review generated `.elc` files before staging.
+- Do not claim a Docker build passed unless a working runtime completed it.
 
 ## CI policy
 
-Never use GitHub Actions in this project. Do not create or commit `.github/workflows/` files, ever. If automation is needed, run it locally.
+Never use GitHub Actions in this project. Do not create or commit `.github/workflows/` files, ever. If automation is needed, run it locally. There is zero need for GitHub Actions in this repo.
+
+Last updated: 2026-12-15

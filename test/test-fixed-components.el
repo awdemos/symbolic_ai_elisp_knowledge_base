@@ -26,7 +26,7 @@
   (kb-init)
   ;; Define a test validator that records when it's called
   (let ((validator-called nil))
-    (defun kb-validate-kb-assert-fact-params (&rest args)
+    (defun kb-validate-assert-fact-params (&rest args)
       "Test validator."
       (setq validator-called t)
       t)
@@ -34,14 +34,14 @@
       (kb-with-error-recovery
         t))
     (should validator-called)
-    (fmakunbound 'kb-validate-kb-assert-fact-params)))
+    (fmakunbound 'kb-validate-assert-fact-params)))
 
 (ert-deftest test-kb-with-validation-rejects-invalid-args ()
   "Test that kb-with-validation rejects invalid arguments."
   (kb-init)
   ;; Create a validator that always rejects
   (let ((validator-called nil))
-    (defun kb-validate-kb-test-invalid-params (&rest args)
+    (defun kb-validate-test-invalid-params (&rest args)
       "Test validator that rejects."
       (setq validator-called t)
       (signal 'kb-validation-error (list "Invalid args" args)))
@@ -51,7 +51,7 @@
          t))
      :type 'kb-validation-error)
     (should validator-called)
-    (fmakunbound 'kb-validate-kb-test-invalid-params)))
+    (fmakunbound 'kb-validate-test-invalid-params)))
 
 ;;; Nonmonotonic Reasoning Tests
 
@@ -101,7 +101,7 @@
 (ert-deftest test-kb-query-with-inheritance-exists ()
   "Test that kb-query-with-inheritance is available."
   (kb-init)
-  (kb-assert 'Socrates 'is-a 'human 'CommonSenseMt)
+  (kb-assert 'Socrates 'is-a 'human 1.0 nil 'CommonSenseMt)
   (let ((result (kb-query-with-inheritance 'Socrates 'is-a 'CommonSenseMt)))
     (should result)))
 
@@ -143,9 +143,9 @@
   (let ((is-human (kb-query 'Socrates 'is-a))
         (is-mortal (kb-query 'human 'mortal)))
     (should is-human)
-    (should (member 'human (mapcar #'kb-fact-object is-human)))
+    (should (member 'human is-human))
     (should is-mortal)
-    (should (member t (mapcar #'kb-fact-object is-mortal)))
+    (should (member t is-mortal))
     
     ;; Create event
     (let ((event (kb-create-event 'test :mt 'BaseMt)))
