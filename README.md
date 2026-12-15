@@ -2,7 +2,7 @@
 
 Symbolic AI knowledge base system in Emacs Lisp with microtheories, truth maintenance, temporal logic, and data generation capabilities.
 
-> **⚠️ DEVELOPMENT STATUS**: This system is under active development. Several features are experimental or have known issues. See [Current Status](#current-status) and [Known Issues](#known-issues) sections below.
+> **⚠️ DEVELOPMENT STATUS**: This system is under active development. Several features are experimental or have known issues. See [Current Status](#current-status) and [Known Issues](#known-issues) below. The authoritative, up-to-date test/known-issue account lives in [AGENTS.md](AGENTS.md).
 
 ## Current Status
 
@@ -12,7 +12,7 @@ Symbolic AI knowledge base system in Emacs Lisp with microtheories, truth mainte
 - **Microtheory Framework**: Context-scoped knowledge with inheritance (basic implementation)
 - **Truth Maintenance System (TMS)**: Justification tracking and belief revision
 - **Persistence System**: Save/load knowledge base state to files with robust error handling
-- **Testing Framework**: Comprehensive test suite for validation
+- **Testing Framework**: ert-based test suite (see [Testing](#testing) for current pass/fail state)
 - **Event System**: Event creation and basic temporal reasoning
 - **Non-Monotonic Reasoning**: Default rules with exception handling
 - **Data Generation**: Python scripts for LLM-powered fact extraction
@@ -25,21 +25,23 @@ Symbolic AI knowledge base system in Emacs Lisp with microtheories, truth mainte
 - **Inference Engine**: Layered inference workers (implementation incomplete)
 - **Temporal Reasoning**: Basic temporal facts (full temporal logic not implemented)
 - **RDF Integration**: Import/export framework exists but needs testing
-- **Query Caching**: LRU cache system implemented but may have issues
+- **Query Caching**: LRU cache system implemented; invalidation is wired on fact add/retract but broader coverage is pending
 
 ### ❌ Known Issues
 
-- **Initialization Problems**: Multiple initialization calls cause errors (partially mitigated by validation)
-- **Test Suite Failures**: All 17 tests currently fail due to microtheory re-initialization
-- **Incomplete Integration**: Some modules don't properly communicate
-- **🆕 Improved**: Error handling significantly enhanced with validation system
+See [AGENTS.md → Known Issues](AGENTS.md) for the canonical list. Summary:
+
+- **Initialization**: Calling `kb-init` more than once can raise "Microtheory already exists"
+- **Test suite**: `test-microtheories.el` is temporarily skipped (file corruption); `test-kb-persistence.el` has known failures from incomplete features (auto-save, incremental save). Run `make test` for the live state.
+- **Incomplete integration**: Some modules don't properly communicate
+- **🆕 Improved**: Error handling significantly enhanced with the validation system
 
 ## Installation
 
 ### Prerequisites
 
 - GNU Emacs 24.3 or later
-- Python 3.7+ (for LLM data generation)
+- Python 3.7+ (for LLM data generation and the MCP server)
 
 ### Basic Setup
 
@@ -59,84 +61,14 @@ Symbolic AI knowledge base system in Emacs Lisp with microtheories, truth mainte
 ### Python Dependencies (Optional)
 
 ```bash
-# For LLM-powered data generation
+# For LLM-powered data generation and the MCP server
 cd scripts/
 pip install -r requirements.txt
 ```
 
 ## Core API
 
-<<<<<<< Updated upstream
 ### Basic Operations (Working)
-||||||| Stash base
-# Test: Run automated test suite
-dagger call test
-
-# Build: Create Docker image
-dagger call build
-```
-
-**Run the Container:**
-```bash
-# After pipeline completes, run the built image
-docker run -it symbolic-ai-kb:latest
-
-# Or run with custom tag
-docker run -it kb-advanced-system:v2.1
-```
-
-#### Pipeline Features
-
-The Dagger CI/CD pipeline provides:
-
-- **🔍 Linting**: Emacs Lisp syntax validation and style checking
-- **🧪 Testing**: Automated execution of the knowledge base test suite
-- **🏗️ Building**: Docker image creation from the project Dockerfile
-- **🏷️ Tagging**: Local Docker registry tagging (equivalent to `docker build -t tag .`)
-
-This replaces traditional `make` and `docker build` workflows with a modern, containerized CI/CD approach that produces the same result as running `docker build -t kb-advanced-system:v2.1 .` in your project directory.
-
-**Prerequisites**: 
-- [Dagger](https://dagger.io/) installed
-- Docker running locally
-
-## Quick Start
-
-### Basic Usage
-# Test: Run automated test suite
-dagger call test
-
-# Build: Create Docker image
-dagger call build
-```
-
-**Run the Container:**
-```bash
-# After pipeline completes, run the built image
-docker run -it symbolic-ai-kb:latest
-
-# Or run with custom tag
-docker run -it kb-advanced-system:v2.1
-```
-
-#### Pipeline Features
-
-The Dagger CI/CD pipeline provides:
-
-- **🔍 Linting**: Emacs Lisp syntax validation and style checking
-- **🧪 Testing**: Automated execution of the knowledge base test suite
-- **🏗️ Building**: Docker image creation from the project Dockerfile
-- **🏷️ Exporting**: Export built image to local Docker daemon (equivalent to `docker build -t tag .`)
-
-This replaces traditional `make` and `docker build` workflows with a modern, containerized CI/CD approach that produces the same result as running `docker build -t kb-advanced-system:v2.1 .` in your project directory.
-
-**Prerequisites**: 
-- [Dagger](https://dagger.io/) installed
-- Docker running locally
-
-## Quick Start
-
-### Basic Usage
 
 ```elisp
 ;; Initialize system (do only once)
@@ -230,12 +162,28 @@ This replaces traditional `make` and `docker build` workflows with a modern, con
 (kb-validation-enable)              ; Re-enable for safety
 ```
 
+## MCP Server
+
+The system is exposed to LLM clients as a Model Context Protocol server. See [mcp/README.md](mcp/README.md) for full usage and client configuration.
+
+```bash
+# Manual JSON-RPC mode
+python3 mcp/kb_mcp_server.py
+```
+
+Tools: `kb_query`, `kb_assert`, `kb_reason`, `kb_status`, `kb_init`.
+
 ## Project Structure
 
 ```
 symbolic_ai_elisp_knowledge_base/
 ├── README.md                    # This file
-├── Makefile                     # Build automation (has issues)
+├── AGENTS.md                    # Coding guidelines + canonical known issues
+├── LICENSE                      # License
+├── Makefile                     # Build automation
+├── Dockerfile                   # Container build
+├── test-validation.el            # Standalone validation check
+├── VALIDATION_SUMMARY.md         # Validation summary
 ├── lisp/                        # Core Elisp modules
 │   ├── kb-advanced-system.el    # Main API (improved error handling)
 │   ├── kb-microtheories.el      # Context management (enhanced validation)
@@ -250,15 +198,28 @@ symbolic_ai_elisp_knowledge_base/
 │   ├── kb-cache.el             # Query caching (issues)
 │   ├── kb-validation.el        # 🆕 Comprehensive validation system
 │   └── kb-system.el            # Legacy compatibility
+├── mcp/                         # MCP server for LLM integration
+│   ├── kb_mcp_server.py        # Server implementation
+│   ├── test_kb_mcp_server.py   # Server tests
+│   └── README.md               # MCP usage + client config
 ├── scripts/                     # Python data generators
 │   ├── kb_openai_generator.py   # OpenAI + Outlines integration
 │   ├── kb_data_generator.py     # Local LLM version
+│   ├── kb_data_generator_simple.py  # Minimal local generator
 │   └── requirements.txt         # Python dependencies
-├── test/                        # Test files (all failing)
+├── test/                        # Test files (see AGENTS.md for status)
 ├── examples/                    # Usage examples
+│   ├── basic-usage.el
+│   ├── llm-generation.el
+│   ├── programming-languages-kb.el
 │   └── validation-demo.el       # 🆕 Validation system demonstration
-├── docs/                        # Additional documentation
-│   └── VALIDATION.md           # 🆕 Comprehensive validation guide
+└── docs/                        # Additional documentation
+    ├── VALIDATION.md             # 🆕 Comprehensive validation guide
+    ├── PERSISTENCE.md
+    ├── how_to_microtheories.md
+    ├── SymbolicAI_Cyc.md
+    ├── README_outlines_integration.md
+    └── vim-emacs-setup.md
 ```
 
 ## Data Generation with LLMs
@@ -281,36 +242,15 @@ Generated facts can be loaded into Emacs:
 
 ## Testing
 
-⚠️ **Current Issue**: All tests are failing due to initialization problems.
-
 ```bash
-# Attempt to run tests (will fail)
+# Run the full test suite
 make test
 
-# Individual test files can be examined in test/
-ls test/test-*.el
+# Run tests directly
+emacs --batch -l test/run-tests.el -f ert-run-tests-batch-and-exit
 ```
 
-## Known Issues
-
-### Critical Issues
-
-1. **Multiple Initialization Problem**: Calling `kb-init` more than once causes "Microtheory already exists" errors
-2. **Test Suite Broken**: All 17 tests fail due to initialization issues
-3. **Demo Function Fails**: `(kb-demo)` fails on microtheory re-creation
-
-### Compilation Warnings
-
-- Missing lexical-binding declarations
-- Deprecated pattern matching syntax
-- Undefined function references between modules
-- Free variable references
-
-### Integration Issues
-
-- Inference engine workers not properly connected
-- Some modules don't communicate correctly
-- Error handling is incomplete
+Current pass/fail state is tracked in [AGENTS.md → Test Status](AGENTS.md). `test-microtheories.el` is temporarily skipped; `test-kb-persistence.el` has known failures from incomplete features.
 
 ## Build Commands
 
@@ -318,7 +258,7 @@ ls test/test-*.el
 # Compile (with warnings)
 make compile
 
-# Attempt tests (will fail)
+# Run tests
 make test
 
 # Clean compiled files  
@@ -332,7 +272,7 @@ make lint
 
 ### "Microtheory already exists" Error
 
-This is a known issue. Avoid calling `kb-init` multiple times. If you encounter this:
+This is a known issue. Avoid calling `kb-init` more than once. If you encounter this:
 
 1. Restart Emacs
 2. Call `kb-init` only once
@@ -340,7 +280,7 @@ This is a known issue. Avoid calling `kb-init` multiple times. If you encounter 
 
 ### Test Failures
 
-The test suite currently fails due to initialization issues. To help debug:
+The test suite has known failures (see [AGENTS.md](AGENTS.md)). To help debug:
 
 1. Check individual test files in `test/`
 2. Run single functions in isolation
