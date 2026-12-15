@@ -1,227 +1,171 @@
 # KB Persistence System Documentation
 
-The KB persistence system provides comprehensive save/load functionality for the symbolic AI knowledge base, supporting full state preservation including microtheories, facts, rules, events, TMS justifications, and system configuration.
-
-## Features
-
-- **Complete State Preservation**: Saves all KB components including microtheories, facts, rules, events, and TMS justifications
-- **Circular Reference Handling**: Uses `print-circle` to properly handle circular references in data structures
-- **Incremental Save/Load**: Support for saving only changed data since last full save
-- **Data Validation**: Validates loaded data for consistency and integrity
-- **Backup Management**: Automatic backup creation with configurable retention
-- **Auto-save Capability**: Periodic automatic saving with configurable intervals
-- **S-expression Format**: Human-readable format compatible with Emacs Lisp
+The KB persistence system writes versioned Emacs Lisp s-expression snapshots. It preserves microtheories, facts, rules, events, non-monotonic rules, TMS records, and selected system settings. Save and load operations use the public `kb-save` and `kb-load` APIs.
 
 ## Basic Usage
 
-### Save the Knowledge Base
+### Save
 
 ```elisp
-;; Save entire KB to a file
+(kb-init)
+(kb-assert 'Socrates 'is-a 'human)
 (kb-save "my-knowledge-base.el")
 
-;; Save only changes since last full save
+;; This API also writes a complete snapshot. See "Incremental Saves".
 (kb-incremental-save "kb-incremental.el")
 
-;; Create a timestamped backup
+;; Write a timestamped snapshot in the current directory.
 (kb-backup)
 ```
 
-### Load a Knowledge Base
+The destination directory must already exist and be writable.
+
+### Load
 
 ```elisp
-;; Load KB from file (replaces current state)
+;; Replace the current state with the snapshot.
 (kb-load "my-knowledge-base.el")
 
-;; Load and merge with existing data
+;; This currently has the same replacement behavior.
 (kb-load "my-knowledge-base.el" t)
 ```
 
+A successful load returns `t`. A failed load returns `nil` through the KB error-recovery API and restores the prior live state.
+
 ### Interactive Commands
 
-```elisp
-;; Interactive save
+```text
 M-x kb-save-to-file
-
-;; Interactive load
 M-x kb-load-from-file
-
-;; Create backup
 M-x kb-backup
 ```
 
-## Advanced Features
+## Snapshot Format
 
-### Auto-save
-
-Enable automatic saving every 30 seconds:
-
-```elisp
-(kb-auto-save-enable 30 "auto-save.el")
-
-;; Disable auto-save
-(kb-auto-save-disable)
-```
-
-### Validation
-
-Validate KB consistency after loading:
-
-```elisp
-(kb-validate-kb)
-```
-
-### Status Information
-
-Check persistence system status:
-
-```elisp
-(kb-persistence-status)
-```
-
-## File Format
-
-The persistence system uses a structured s-expression format:
+A snapshot is one property list serialized with `print-circle`, unlimited print depth, and unlimited print length:
 
 ```elisp
 (:version "1.0"
  :timestamp (25953 51234)
  :incremental-p nil
  :microtheories (...)
+ :current-mt CommonSenseMt
  :events (...)
  :processes (...)
+ :event-relations (...)
+ :event-counters (...)
  :default-rules (...)
  :exceptions (...)
  :justifications (...)
  :tms-facts (...)
  :tms-justifications (...)
+ :cache-enabled nil
+ :debug-enabled nil
  ...)
 ```
 
-### Serialized Components
+Required sections include the version, timestamp, microtheories, current microtheory, events, processes, event relations, event counters, default rules, and exceptions. Optional sections are emitted when the corresponding optional modules and values are available.
 
-- **Microtheories**: Complete microtheory structures with facts and rules
-- **Facts**: Subject-predicate-object triples with certainty and temporal info
-- **Rules**: Inference rules with premises and conclusions
-- **Events**: Reified events with participants, roles, and temporal information
-- **TMS Data**: Truth maintenance system facts and justifications
-- **System State**: Configuration settings and counters
+Loading validates required keys and their serialized types before changing live state. The current microtheory must be a symbol present in the serialized microtheory alist. After restoration, consistency validation checks microtheory parents, fact microtheory references, and TMS premise references. Header-only files are not valid snapshots.
 
-## Configuration
+### Serialized State
 
-### Backup Settings
+- Microtheory metadata, facts, rules, inheritance settings, and local-fact indexes.
+- Events, processes, event relations, and event counters.
+- Default rules, exceptions, and available justification data.
+- TMS fact records, justifications, belief status, and the next justification ID.
+- Selected inference counters and settings.
+- Cache enablement and cache configuration, debug enablement, and RDF namespaces.
+
+Inference workers and active tasks are runtime state rather than snapshot contents. Cache entries are also not serialized.
+
+## Incremental Saves
+
+`kb-incremental-save` and `(kb-save filename t)` write a **complete state snapshot** with `:incremental-p` set to a non-nil value. They do not write a changed-items-only delta and do not reduce snapshot I/O.
+
+The changed-items table and change-marking hooks exist, but the serializer does not use that table to select snapshot contents. Incremental snapshots are loaded with the same full-snapshot restore path as ordinary snapshots. An incremental save does not update the last-full-save timestamp.
+
+## Merge Loads
+
+Passing a non-nil second argument to `kb-load` currently replaces live state. Distinct merge behavior is not implemented. Existing facts that are absent from the snapshot do not survive either load form.
+
+## Cache and Settings
+
+Successful loads explicitly restore enabled and disabled cache and debug values, including nil. Cache size and TTL settings are restored when present in the snapshot.
+
+All pre-load cache entries are cleared and cache statistics are reset. Cached answers from the replaced live state therefore cannot satisfy queries against the loaded snapshot. Cache contents and statistics are included in load rollback snapshots so a failed load restores the prior cache as well as the prior KB state.
+
+## TMS Dependencies
+
+TMS justifications and belief status are serialized. Dependent links are derived data and are rebuilt only after all TMS fact records have loaded:
+
+1. Every restored justification in a fact record receives a back-reference to that record.
+2. Every premise reference is resolved in the restored TMS fact table.
+3. The dependent fact record is linked to each restored premise record.
+
+This allows premise retraction and belief revision to propagate after a save/load cycle. Saved belief status is not recomputed merely because a file was loaded.
+
+## Atomic Saves and Failure Semantics
+
+A save serializes the complete snapshot in memory, writes a sibling temporary file, optionally backs up an existing target, and atomically renames the temporary file over the target. Temporary files are removed on pre-commit failures.
+
+### Before replacement
+
+Serialization, temporary-file, backup, and rename behavior has these semantics:
+
+- Serialization or rename failure returns `nil` and leaves the previous target unchanged.
+- Backup creation failure is reported as a warning, but does not by itself abort the save.
+- A failed save does not advance the last-full-save timestamp unless atomic replacement has already occurred.
+
+### After replacement
+
+When a compatible `sync` executable is available, the parent directory is synced after rename. Directory sync failure has explicit post-commit semantics:
+
+- The function returns `nil`.
+- The message states that KB replacement succeeded but directory sync failed.
+- The target contains the newly committed snapshot. No rollback is claimed or attempted.
+- A full save's last-full-save timestamp remains updated because replacement succeeded.
+
+If no compatible `sync` executable is available, the save can still succeed. Atomic replacement remains in effect, but crash durability of the rename is not guaranteed and a warning is emitted.
+
+## Load Validation and Rollback
+
+Read errors, malformed data, invalid required sections, restore errors, and consistency failures return `nil`. Load-affected global values and mutable hash contents are snapshotted before restoration. On failure, those values are restored, including microtheories, TMS state, settings, inheritance caches, and query cache contents.
+
+Files larger than 50 MB prompt for confirmation before loading in interactive-capable sessions.
+
+## Backups and Recovery
+
+With `kb-persistence-auto-backup` non-nil, saving over an existing target creates a unique timestamped sibling backup before replacement. The default retention is five backups:
 
 ```elisp
-;; Number of backup files to keep
 (setq kb-persistence-backup-count 10)
-
-;; Enable automatic backups on save
 (setq kb-persistence-auto-backup t)
 ```
 
-### Validation Settings
+`kb-recovery-restore-backup` loads the newest actual backup through the normal validation and rollback path.
+
+## Auto-save
 
 ```elisp
-;; Validate data on load
-(setq kb-persistence-validate-on-load t)
+(kb-auto-save-enable 30 "auto-save.el")
+(kb-auto-save-disable)
 ```
 
-## Integration with TMS
+Auto-save uses a cancelable periodic timer and the same snapshot and failure semantics as a direct incremental save. Disabling auto-save cancels its pending timer.
 
-The persistence system fully integrates with the Truth Maintenance System:
+## Streaming and Compression
 
-- **Justifications**: All fact justifications are preserved
-- **Dependencies**: Fact dependency relationships are maintained
-- **Belief Status**: IN/OUT status of facts is preserved
-- **Circular References**: Complex justification networks are handled correctly
+Streaming serialization and streaming loads are not implemented. The complete snapshot is constructed in memory, and the complete file is read as one s-expression.
 
-## Error Handling
+Compression is not implemented. `kb-persistence-compress-files` is a reserved compatibility setting and has no effect on the plain s-expression output.
 
-The system provides comprehensive error handling:
-
-- **File Format Validation**: Checks file version and structure
-- **Data Consistency**: Validates references between components
-- **Graceful Fallbacks**: Continues operation even with missing optional data
-
-## Performance Considerations
-
-- **Large KBs**: The system handles large knowledge bases efficiently
-- **Memory Usage**: Uses streaming for large data structures
-- **Incremental Saves**: Reduces I/O by saving only changed data
-- **Compression**: Optional file compression (configurable)
-
-## Examples
-
-### Complete Workflow
+## Status and Validation
 
 ```elisp
-;; Initialize KB
-(kb-init)
-
-;; Add some knowledge
-(kb-assert 'Socrates 'is-a 'human)
-(kb-add-rule 'mortality '((human ?x)) '(mortal ?x))
-
-;; Save the KB
-(kb-save "philosophy.el")
-
-;; Later, in a new session
-(kb-load "philosophy.el")
-
-;; Verify the data is there
-(kb-query 'Socrates 'is-a) ; => ((human))
-```
-
-### Incremental Workflow
-
-```elisp
-;; Full save
-(kb-save "base.el")
-
-;; Add new facts
-(kb-assert 'Plato 'is-a 'human)
-(kb-assert 'Plato 'student-of 'Socrates)
-
-;; Incremental save
-(kb-incremental-save "incremental.el")
-```
-
-### Validation Example
-
-```elisp
-;; Load data
-(kb-load "knowledge-base.el")
-
-;; Validate consistency
-(if (kb-validate-consistency)
-    (message "KB is consistent")
-  (message "KB has consistency issues"))
-```
-
-## Best Practices
-
-1. **Regular Backups**: Enable auto-backup for important knowledge bases
-2. **Incremental Saves**: Use incremental saves for frequent updates
-3. **Validation**: Always validate after loading from untrusted sources
-4. **Version Control**: Consider versioning your KB files
-5. **Testing**: Test save/load cycles with your specific data patterns
-
-## Troubleshooting
-
-### Common Issues
-
-1. **File Not Found**: Ensure file paths are absolute and accessible
-2. **Version Mismatch**: Check file version compatibility
-3. **Memory Issues**: Use incremental saves for very large KBs
-4. **Circular References**: The system handles these automatically
-
-### Debug Information
-
-Enable debug mode for detailed persistence information:
-
-```elisp
-(setq debug-on-error t)
 (kb-persistence-status)
+(kb-validate-kb)
+(kb-validate-consistency)
 ```
 
-This provides detailed information about the persistence system state and any issues encountered.
+Expected negative-path operations print KB error messages even though the public save or load API returns `nil` without propagating the original error to its caller.
