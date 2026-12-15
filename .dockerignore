@@ -4,6 +4,7 @@
 
 # Build artifacts
 ci/
+**/*.elc
 *.tar
 *.log
 
@@ -39,9 +40,15 @@ Thumbs.db
 # Node modules (if any)
 node_modules/
 
-# Cache directories
+# Local runtimes, virtual environments, and caches
+.tools/
+.venv/
 .cache/
 cache/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Test outputs
 test-results/

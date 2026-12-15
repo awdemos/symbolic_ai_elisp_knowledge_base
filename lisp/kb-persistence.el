@@ -16,7 +16,11 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'kb-structs)
 (require 'kb-validation)
+
+(defvar kb-event-counters)
+(defvar kb-event-relations)
 
 ;;; Configuration
 
@@ -30,178 +34,235 @@
   "Whether to create backups automatically on save.")
 
 (defvar kb-persistence-compress-files nil
-  "Whether to compress saved files.")
+  "Reserved compatibility setting; persistence compression is not implemented.")
 
 (defvar kb-persistence-validate-on-load t
   "Whether to validate data consistency on load.")
 
+(defvar kb-auto-save-timer nil
+  "Timer used for automatic KB saves, or nil when auto-save is disabled.")
+
+(defvar kb-persistence-last-full-save nil
+  "Timestamp of last full save operation.")
+
 ;;; Core persistence functions
+
+(defun kb-persistence--sync-directory (directory)
+  "Sync DIRECTORY after a rename when the platform provides sync.
+Without sync, readers still see atomic replacement, but the rename is not
+guaranteed to survive an operating-system crash."
+  (let ((sync-program (executable-find "sync")))
+    (if (not sync-program)
+        (progn
+          (message
+           "KB directory sync unavailable; rename may not survive an OS crash")
+          nil)
+      (let ((status (call-process sync-program nil nil nil
+                                  "-d" "--" directory)))
+        (unless (and (integerp status) (zerop status))
+          (signal 'kb-validation-error
+                  (list "Failed to sync KB parent directory"
+                        directory status)))
+        t))))
 
 (defun kb-persist-save (filename &optional incremental-p)
   "Save the entire KB state to FILENAME.
-If INCREMENTAL-P is true, save only changes since last save."
+If INCREMENTAL-P is non-nil, mark the complete snapshot as incremental.
+Atomic replacement is followed by parent-directory sync when available.
+If sync fails after replacement, return nil, report the committed target,
+and retain the updated full-save timestamp."
   (interactive "FSave KB to: ")
-  
   (kb-with-error-recovery
-    ;; Validate inputs
     (unless (stringp filename)
-      (signal 'kb-validation-error (list "Filename must be a string")))
+      (signal 'kb-validation-error '("Filename must be a string")))
     (when (string= filename "")
-      (signal 'kb-validation-error (list "Filename cannot be empty")))
-    
-    ;; Check if directory exists and is writable
-    (let ((dir (file-name-directory filename)))
-      (unless (file-exists-p dir)
-        (signal 'kb-validation-error (list "Directory does not exist" dir)))
-      (unless (file-writable-p dir)
-        (signal 'kb-validation-error (list "Directory not writable" dir))))
-    
-    ;; Create backup if enabled
-    (when kb-persistence-auto-backup
-      (condition-case err
-          (kb-create-backup filename)
-        (error 
-         (message "Backup creation failed: %s" (error-message-string err)))))
-    
-    (let ((print-circle t)        ; Handle circular references
-          (print-level nil)       ; No depth limit
-          (print-length nil)      ; No length limit
-          (print-readably t)      ; Ensure readability
-          (data nil))
-      
-      ;; Serialize data with error handling
+      (signal 'kb-validation-error '("Filename cannot be empty")))
+    (let* ((target-file (expand-file-name filename))
+           (directory (file-name-directory target-file))
+           (temporary-file nil)
+           (data nil)
+           (sync-failure nil))
+      (unless (file-directory-p directory)
+        (signal 'kb-validation-error
+                (list "Directory does not exist" directory)))
+      (unless (file-writable-p directory)
+        (signal 'kb-validation-error
+                (list "Directory not writable" directory)))
       (condition-case err
           (setq data (kb-serialize-all-data incremental-p))
-        (error 
-         (signal 'kb-validation-error 
-                 (list "Failed to serialize KB data" (error-message-string err)))))
-      
-      ;; Write to file with comprehensive error handling
-      (condition-case err
-          (with-temp-file filename
-            (prin1 data (current-buffer)))
-        (file-error 
-         (signal 'kb-validation-error 
-                 (list "Failed to write file" filename (error-message-string err))))
-        (error 
-         (signal 'kb-validation-error 
-                 (list "Unexpected error during save" (error-message-string err)))))
-      
-      ;; Report success
-      (condition-case err
-          (let ((size (file-attribute-size (file-attributes filename))))
-            (message "KB saved to %s (%d bytes)" filename size))
-        (error 
-         (message "KB saved to %s (size unknown)" filename)))
-      
-      ;; Update incremental save metadata
-      (unless incremental-p
-        (setq kb-persistence-last-full-save (current-time))))))
+        (error
+         (signal 'kb-validation-error
+                 (list "Failed to serialize KB data"
+                       (error-message-string err)))))
+      (unwind-protect
+          (progn
+            (condition-case err
+                (progn
+                  (setq temporary-file
+                        (make-temp-file
+                         (expand-file-name
+                          (concat "." (file-name-nondirectory target-file)
+                                  ".tmp-")
+                          directory)
+                         nil ".el"))
+                  (with-temp-file temporary-file
+                    (let ((print-circle t)
+                          (print-level nil)
+                          (print-length nil)
+                          (print-readably t))
+                      (prin1 data (current-buffer))))
+                  (when kb-persistence-auto-backup
+                    (condition-case backup-err
+                        (kb-create-backup target-file)
+                      (error
+                       (message "Backup creation failed: %s"
+                                (error-message-string backup-err)))))
+                  (rename-file temporary-file target-file t)
+                  (setq temporary-file nil)
+                  (unless incremental-p
+                    (setq kb-persistence-last-full-save (current-time)))
+                  (condition-case sync-err
+                      (kb-persistence--sync-directory directory)
+                    (error
+                     (setq sync-failure sync-err))))
+              (error
+               (signal 'kb-validation-error
+                       (list "Failed to write KB atomically"
+                             target-file (error-message-string err)))))
+            (if sync-failure
+                (progn
+                  (message
+                   "KB replacement succeeded at %s, but directory sync failed: %s"
+                   target-file (error-message-string sync-failure))
+                  nil)
+              (condition-case err
+                  (let ((size (file-attribute-size
+                               (file-attributes target-file))))
+                    (message "KB saved to %s (%d bytes)" target-file size))
+                (error
+                 (message "KB saved to %s (size unknown)" target-file)))
+              t))
+        (when (and temporary-file (file-exists-p temporary-file))
+          (delete-file temporary-file))))))
+
+(defconst kb-persistence--state-variables
+  '(kb-microtheories kb-current-mt kb-events kb-processes
+    kb-event-relations kb-event-counters kb-default-rules kb-exceptions
+    kb-justifications kb-defeated-justifications kb-tms-facts
+    kb-tms-justifications kb-tms-next-id kb-inference-timeout kb-task-counter
+    kb-cache-enabled kb-cache-max-size kb-cache-default-ttl kb-cache-table
+    kb-cache-stats kb-debug-enabled
+    kb-rdf-namespaces kb-inheritance-cache kb-inference-workers kb-active-tasks
+    kb-inference-blackboard)
+  "Variables that a load can replace or mutate.")
+
+(defun kb-persistence--snapshot-state ()
+  "Snapshot all load-affected variables, including mutable hash contents."
+  (mapcar
+   (lambda (symbol)
+     (if (boundp symbol)
+         (let ((value (symbol-value symbol)))
+           (list symbol t value
+                 (when (hash-table-p value) (copy-hash-table value))))
+       (list symbol nil nil nil)))
+   kb-persistence--state-variables))
+
+(defun kb-persistence--restore-state (snapshot)
+  "Restore SNAPSHOT, preserving original objects and optional boundness."
+  (dolist (entry snapshot)
+    (let ((symbol (nth 0 entry))
+          (bound-p (nth 1 entry))
+          (value (nth 2 entry))
+          (hash-copy (nth 3 entry)))
+      (if bound-p
+          (progn
+            (when (hash-table-p value)
+              (clrhash value)
+              (maphash (lambda (key item) (puthash key item value))
+                       hash-copy))
+            (set symbol value))
+        (when (boundp symbol)
+          (makunbound symbol))))))
 
 (defun kb-persist-load (filename &optional merge-p)
-  "Load KB state from FILENAME.
-If MERGE-P is true, merge with existing data instead of replacing."
+  "Load KB state from FILENAME, replacing current state.
+MERGE-P currently selects the same replacement behavior.
+Any failure restores all live state and returns nil through error recovery."
   (interactive "fLoad KB from: ")
-  
   (kb-with-error-recovery
-    ;; Validate inputs
     (unless (stringp filename)
-      (signal 'kb-validation-error (list "Filename must be a string")))
+      (signal 'kb-validation-error '("Filename must be a string")))
     (when (string= filename "")
-      (signal 'kb-validation-error (list "Filename cannot be empty")))
-    
-    ;; Validate file existence and readability
+      (signal 'kb-validation-error '("Filename cannot be empty")))
     (unless (file-exists-p filename)
       (signal 'kb-validation-error (list "File does not exist" filename)))
     (unless (file-readable-p filename)
       (signal 'kb-validation-error (list "File not readable" filename)))
-    
-    ;; Check file size (warn about very large files)
     (let ((size (file-attribute-size (file-attributes filename))))
-      (when (and size (> size 50000000)) ; 50MB
-        (unless (y-or-n-p (format "Large file (%d bytes). Continue loading? " size))
+      (when (and size (> size 50000000))
+        (unless (y-or-n-p
+                 (format "Large file (%d bytes). Continue loading? " size))
           (signal 'kb-validation-error '("Load cancelled by user")))))
-    
-    (let ((print-circle t)
+    (let ((state-snapshot (kb-persistence--snapshot-state))
+          (print-circle t)
           (data nil))
-      
-      ;; Read and parse file with comprehensive error handling
       (condition-case err
-          (setq data 
-                (with-temp-buffer
-                  (insert-file-contents filename)
-                  ;; Guard against reader-macro evaluation: KB files must be
-                  ;; plain data. Reject any #. / #= / function-reading dispatch
-                  ;; before read() can evaluate it.
-                  (when (search-forward "#." nil nil t)
-                    (signal 'kb-validation-error
-                            (list "Refusing to load file containing reader-macro dispatch #." filename)))
-                  (condition-case parse-err
-                      (read (current-buffer))
-                    (invalid-read-syntax 
-                     (signal 'kb-validation-error 
-                             (list "Invalid file syntax" filename (error-message-string parse-err))))
-                    (end-of-file 
-                     (signal 'kb-validation-error 
-                             (list "Incomplete file" filename)))
-                    (error 
-                     (signal 'kb-validation-error 
-                             (list "Failed to parse file" filename (error-message-string parse-err)))))))
-        (file-error 
-         (signal 'kb-validation-error 
-                 (list "Failed to read file" filename (error-message-string err))))
-        (error 
-         (signal 'kb-validation-error 
-                 (list "Unexpected error during load" filename (error-message-string err)))))
-      
-      ;; Validate file format with enhanced error reporting
-      (condition-case err
-          (kb-validate-persistence-data data)
-        (error 
-         (signal 'kb-validation-error 
-                 (list "Invalid KB file format" filename (error-message-string err)))))
-      
-      ;; Load data with rollback capability
-      (condition-case err
-          (if merge-p
-              (kb-merge-data data)
-            (kb-restore-all-data data))
-        (error 
-         (message "Load failed, attempting recovery...")
-         (condition-case recovery-err
-             (kb-recovery-restore-backup filename)
-           (error 
-            (signal 'kb-validation-error 
-                    (list "Load failed and recovery failed" 
-                          filename 
+          (progn
+            (condition-case read-err
+                (setq data
+                      (with-temp-buffer
+                        (insert-file-contents filename)
+                        ;; KB files must be plain data: reject reader-macro
+                        ;; dispatch (#.) before read() can evaluate it.
+                        (goto-char (point-min))
+                        (when (search-forward "#." nil t)
+                          (signal 'kb-validation-error
+                                  (list "Refusing to load file containing reader-macro dispatch #."
+                                        filename)))
+                        (goto-char (point-min))
+                        (read (current-buffer))))
+              (error
+               (signal 'kb-validation-error
+                       (list "Failed to read or parse KB file"
+                             filename (error-message-string read-err)))))
+            (kb-validate-persistence-data data)
+            (if merge-p
+                (kb-merge-data data)
+              (kb-restore-all-data data))
+            (when kb-persistence-validate-on-load
+              (unless (kb-validate-consistency)
+                (signal 'kb-validation-error
+                        '("Loaded KB failed consistency validation"))))
+            (message "KB loaded from %s" filename)
+            t)
+        (error
+         (condition-case rollback-err
+             (kb-persistence--restore-state state-snapshot)
+           (error
+            (signal 'kb-validation-error
+                    (list "KB load and state rollback failed"
+                          filename
                           (error-message-string err)
-                          (error-message-string recovery-err)))))))
-      
-      ;; Optional consistency validation
-      (when kb-persistence-validate-on-load
-        (condition-case err
-            (kb-validate-consistency)
-          (error 
-           (message "Consistency validation failed: %s" (error-message-string err)))))
-      
-      (message "KB loaded from %s" filename))))
+                          (error-message-string rollback-err)))))
+         (signal 'kb-validation-error
+                 (list "KB load failed; previous state restored"
+                       filename (error-message-string err))))))))
 
 ;;; Recovery Functions
 
 (defun kb-recovery-restore-backup (filename)
-  "Attempt to restore from backup when main load fails."
-  (let ((backup-file (concat filename ".backup")))
-    (if (file-exists-p backup-file)
-        (progn
-          (message "Attempting recovery from backup: %s" backup-file)
-          (kb-persist-load backup-file))
-      (signal 'kb-validation-error '("No backup file available for recovery")))))
+  "Restore the newest actual backup of FILENAME."
+  (let ((backup-file (car (kb-persistence--backup-files filename))))
+    (unless backup-file
+      (signal 'kb-validation-error '("No backup file available for recovery")))
+    (message "Attempting recovery from backup: %s" backup-file)
+    (kb-persist-load backup-file)))
 
 ;;; Data serialization
 
 (defun kb-serialize-all-data (&optional incremental-p)
   "Serialize all KB data structures.
-If INCREMENTAL-P is true, include only changed data."
+If INCREMENTAL-P is non-nil, mark the complete snapshot as incremental."
   (let ((data (list :version kb-persistence-file-version
                    :timestamp (current-time)
                    :incremental-p incremental-p)))
@@ -219,8 +280,12 @@ If INCREMENTAL-P is true, include only changed data."
     ;; Non-monotonic reasoning
     (setq data (plist-put data :default-rules (kb-serialize-default-rules incremental-p)))
     (setq data (plist-put data :exceptions (kb-serialize-exceptions incremental-p)))
-    (setq data (plist-put data :justifications (kb-serialize-justifications incremental-p)))
-    (setq data (plist-put data :defeated-justifications kb-defeated-justifications))
+    (when (boundp 'kb-justifications)
+      (setq data (plist-put data :justifications
+                            (kb-serialize-justifications incremental-p))))
+    (when (boundp 'kb-defeated-justifications)
+      (setq data (plist-put data :defeated-justifications
+                            kb-defeated-justifications)))
     
     ;; TMS system (if available)
     (when (boundp 'kb-tms-facts)
@@ -236,13 +301,13 @@ If INCREMENTAL-P is true, include only changed data."
     (when (boundp 'kb-task-counter)
       (setq data (plist-put data :task-counter kb-task-counter)))
     
-    ;; Cache system (if enabled and available)
-    (when (and (boundp 'kb-cache-enabled) kb-cache-enabled)
-      (setq data (plist-put data :cache-enabled t))
-      (when (boundp 'kb-cache-max-size)
-        (setq data (plist-put data :cache-max-size kb-cache-max-size)))
-      (when (boundp 'kb-cache-default-ttl)
-        (setq data (plist-put data :cache-default-ttl kb-cache-default-ttl))))
+    ;; Cache system
+    (when (boundp 'kb-cache-enabled)
+      (setq data (plist-put data :cache-enabled kb-cache-enabled)))
+    (when (boundp 'kb-cache-max-size)
+      (setq data (plist-put data :cache-max-size kb-cache-max-size)))
+    (when (boundp 'kb-cache-default-ttl)
+      (setq data (plist-put data :cache-default-ttl kb-cache-default-ttl)))
     
     ;; Debug settings (if available)
     (when (boundp 'kb-debug-enabled)
@@ -268,7 +333,14 @@ If INCREMENTAL-P is true, include only changed data."
         :parent-mts (kb-microtheory-parent-mts mt)
         :facts (kb-serialize-microtheory-facts (kb-microtheory-facts mt))
         :rules (mapcar #'kb-serialize-rule (kb-microtheory-rules mt))
-        :metadata nil))
+        :inherits-from (kb-microtheory-inherits-from mt)
+        :temp-p (kb-microtheory-temp-p mt)
+        :created-at (kb-microtheory-created-at mt)
+        :priority (kb-microtheory-priority mt)
+        :inheritance-mode (kb-microtheory-inheritance-mode mt)
+        :local-facts (when (hash-table-p (kb-microtheory-local-facts mt))
+                       (kb-hash-table-to-alist
+                        (kb-microtheory-local-facts mt)))))
 
 (defun kb-serialize-microtheory-facts (facts-hash)
   "Serialize microtheory facts hash table."
@@ -430,22 +502,33 @@ If INCREMENTAL-P is true, include only changed data."
     (setq kb-exceptions (mapcar #'kb-deserialize-exception 
                                (plist-get data :exceptions))))
   
-  (when (plist-get data :justifications)
-    (setq kb-justifications (kb-alist-to-hash-table (plist-get data :justifications))))
+  (when (and (boundp 'kb-justifications)
+             (plist-get data :justifications))
+    (setq kb-justifications
+          (kb-alist-to-hash-table (plist-get data :justifications))))
   
-  (when (plist-get data :defeated-justifications)
-    (setq kb-defeated-justifications (plist-get data :defeated-justifications)))
+  (when (and (boundp 'kb-defeated-justifications)
+             (plist-get data :defeated-justifications))
+    (setq kb-defeated-justifications
+          (plist-get data :defeated-justifications)))
   
   ;; Restore TMS system
-  (when (plist-get data :tms-facts)
+  (when (and (boundp 'kb-tms-facts) (plist-get data :tms-facts))
     (kb-restore-tms-facts (plist-get data :tms-facts)))
   
-  (when (plist-get data :tms-justifications)
-    (kb-restore-tms-justifications (plist-get data :tms-justifications)))
+  (when (and (boundp 'kb-tms-justifications)
+             (plist-get data :tms-justifications))
+    (kb-restore-tms-justifications
+     (plist-get data :tms-justifications)))
   
-  (when (plist-get data :tms-next-id)
+  (when (and (boundp 'kb-tms-next-id) (plist-get data :tms-next-id))
     (setq kb-tms-next-id (plist-get data :tms-next-id)))
-  
+
+  (when (and (boundp 'kb-tms-facts)
+             (hash-table-p kb-tms-facts)
+             (fboundp 'kb-tms-fact-key))
+    (kb-persistence--rebuild-tms-dependencies))
+
   ;; Restore inference system settings
   (when (plist-get data :inference-timeout)
     (setq kb-inference-timeout (plist-get data :inference-timeout)))
@@ -453,16 +536,22 @@ If INCREMENTAL-P is true, include only changed data."
   (when (plist-get data :task-counter)
     (setq kb-task-counter (plist-get data :task-counter)))
   
-  ;; Restore cache settings
-  (when (plist-get data :cache-enabled)
-    (setq kb-cache-enabled t)
-    (when (plist-get data :cache-max-size)
-      (setq kb-cache-max-size (plist-get data :cache-max-size)))
-    (when (plist-get data :cache-default-ttl)
-      (setq kb-cache-default-ttl (plist-get data :cache-default-ttl))))
-  
+  ;; Restore cache settings and discard answers from the replaced state
+  (when (boundp 'kb-cache-enabled)
+    (setq kb-cache-enabled (plist-get data :cache-enabled)))
+  (when (and (boundp 'kb-cache-max-size)
+             (plist-member data :cache-max-size))
+    (setq kb-cache-max-size (plist-get data :cache-max-size)))
+  (when (and (boundp 'kb-cache-default-ttl)
+             (plist-member data :cache-default-ttl))
+    (setq kb-cache-default-ttl (plist-get data :cache-default-ttl)))
+  (when (boundp 'kb-cache-table)
+    (clrhash kb-cache-table)
+    (when (fboundp 'kb-cache-reset-stats)
+      (kb-cache-reset-stats)))
+
   ;; Restore debug settings
-  (when (plist-get data :debug-enabled)
+  (when (boundp 'kb-debug-enabled)
     (setq kb-debug-enabled (plist-get data :debug-enabled)))
   
   ;; Restore RDF namespaces
@@ -474,48 +563,62 @@ If INCREMENTAL-P is true, include only changed data."
     (kb-init-inference-engine)))
 
 (defun kb-init-core-structures ()
-  "Initialize core KB data structures."
+  "Initialize core KB data structures without loading optional modules."
   (setq kb-microtheories (make-hash-table :test 'equal))
   (setq kb-events (make-hash-table :test 'equal))
   (setq kb-processes (make-hash-table :test 'equal))
   (setq kb-default-rules nil)
   (setq kb-exceptions nil)
-  (setq kb-justifications (make-hash-table :test 'equal))
-  (setq kb-defeated-justifications nil)
-  (setq kb-tms-facts (make-hash-table :test 'equal))
-  (setq kb-tms-justifications (make-hash-table :test 'equal))
-  (setq kb-rdf-namespaces (make-hash-table :test 'equal)))
+  (when (boundp 'kb-event-relations)
+    (setq kb-event-relations (make-hash-table :test 'equal)))
+  (when (boundp 'kb-event-counters)
+    (setq kb-event-counters (make-hash-table :test 'equal)))
+  (when (boundp 'kb-justifications)
+    (setq kb-justifications (make-hash-table :test 'equal)))
+  (when (boundp 'kb-defeated-justifications)
+    (setq kb-defeated-justifications nil))
+  (when (boundp 'kb-tms-facts)
+    (setq kb-tms-facts (make-hash-table :test 'equal)))
+  (when (boundp 'kb-tms-justifications)
+    (setq kb-tms-justifications (make-hash-table :test 'equal)))
+  (when (boundp 'kb-rdf-namespaces)
+    (setq kb-rdf-namespaces (make-hash-table :test 'equal))))
 
 (defun kb-restore-microtheories (mt-data)
   "Restore microtheories from serialized data."
   (dolist (mt-entry mt-data)
     (let ((name (car mt-entry))
           (data (cdr mt-entry)))
-      (kb-restore-microtheory name data))))
+      (kb-restore-microtheory name data)))
+  (when (fboundp 'kb-clear-inheritance-cache)
+    (kb-clear-inheritance-cache)))
 
 (defun kb-restore-microtheory (name data)
   "Restore a single microtheory."
-  (let ((mt (kb-microtheory-create
-             :name (plist-get data :name)
-             :parent-mts (plist-get data :parent-mts)
-             :facts (kb-deserialize-microtheory-facts (plist-get data :facts))
-             :rules (mapcar #'kb-deserialize-rule (plist-get data :rules))
-             :inherits-from (plist-get data :parent-mts)  ; backward compatibility
-             :temp-p nil
-             :created-at (current-time)
-             :priority 0
-             :inheritance-mode 'merge
-             :local-facts nil)))
+  (let* ((parent-mts (plist-get data :parent-mts))
+         (mt (kb-microtheory-create
+              :name (or (plist-get data :name) name)
+              :parent-mts parent-mts
+              :facts (kb-deserialize-microtheory-facts
+                      (plist-get data :facts))
+              :rules (mapcar #'kb-deserialize-rule (plist-get data :rules))
+              :inherits-from (or (plist-get data :inherits-from) parent-mts)
+              :temp-p (plist-get data :temp-p)
+              :created-at (or (plist-get data :created-at) (current-time))
+              :priority (or (plist-get data :priority) 0)
+              :inheritance-mode (or (plist-get data :inheritance-mode) 'merge)
+              :local-facts (kb-alist-to-hash-table
+                            (plist-get data :local-facts)))))
     (puthash name mt kb-microtheories)))
 
 (defun kb-deserialize-microtheory-facts (facts-list)
-  "Deserialize microtheory facts into hash table."
+  "Deserialize microtheory facts into a subject-keyed hash table."
   (let ((facts-hash (make-hash-table :test 'equal)))
     (dolist (fact-data facts-list)
       (let* ((fact (kb-deserialize-fact fact-data))
-             (key (list (kb-fact-subject fact) (kb-fact-predicate fact)))
-             (existing-facts (gethash key facts-hash)))
-        (puthash key (cons fact existing-facts) facts-hash)))
+             (subject (kb-fact-subject fact))
+             (existing-facts (gethash subject facts-hash)))
+        (puthash subject (cons fact existing-facts) facts-hash)))
     facts-hash))
 
 (defun kb-deserialize-fact (data)
@@ -598,6 +701,29 @@ If INCREMENTAL-P is true, include only changed data."
           (data (cdr just-entry)))
       (puthash key (kb-deserialize-tms-justification data) kb-tms-justifications))))
 
+(defun kb-persistence--rebuild-tms-dependencies ()
+  "Reconnect restored TMS justifications and premise dependent links."
+  (maphash
+   (lambda (_key fact-record)
+     (setf (kb-fact-record-dependents fact-record) nil)
+     (dolist (justification (kb-fact-record-justifications fact-record))
+       (setf (kb-justification-fact justification) fact-record)))
+   kb-tms-facts)
+  (maphash
+   (lambda (_key fact-record)
+     (dolist (justification (kb-fact-record-justifications fact-record))
+       (dolist (premise (kb-justification-premises justification))
+         (when premise
+           (let ((premise-record
+                  (gethash (kb-tms-fact-key (nth 0 premise)
+                                            (nth 1 premise)
+                                            (nth 2 premise))
+                           kb-tms-facts)))
+             (when premise-record
+               (push fact-record
+                     (kb-fact-record-dependents premise-record))))))))
+   kb-tms-facts))
+
 (defun kb-alist-to-hash-table (alist)
   "Convert alist to hash table for deserialization."
   (let ((hash-table (make-hash-table :test 'equal)))
@@ -608,15 +734,11 @@ If INCREMENTAL-P is true, include only changed data."
 ;;; Data merging
 
 (defun kb-merge-data (data)
-  "Merge loaded data with existing KB state."
-  ;; For now, implement as replace - can be enhanced later
+  "Replace current KB state with DATA for the merge-load API."
   (kb-restore-all-data data)
-  (message "Data merged (currently implemented as replace)"))
+  (message "Data loaded with replacement semantics; merge is not implemented"))
 
 ;;; Incremental save/load
-
-(defvar kb-persistence-last-full-save nil
-  "Timestamp of last full save operation.")
 
 (defvar kb-persistence-changed-items (make-hash-table :test 'equal)
   "Hash table tracking changed items for incremental saves.")
@@ -626,24 +748,57 @@ If INCREMENTAL-P is true, include only changed data."
   (puthash (cons type id) t kb-persistence-changed-items))
 
 (defun kb-incremental-save (filename)
-  "Save only changed data since last full save."
+  "Save a complete snapshot marked as incremental to FILENAME."
   (interactive "FSave incremental KB to: ")
   (kb-persist-save filename t))
 
 ;;; Validation
 
 (defun kb-validate-persistence-data (data)
-  "Validate the format of persistence data."
-  (unless (plist-get data :version)
-    (error "Missing version information in KB file"))
-  
+  "Validate the required sections and types in persistence DATA."
+  (unless (listp data)
+    (signal 'kb-validation-error '("KB file must contain a property list")))
+  (let ((required-sections
+         '((:version . stringp)
+           (:timestamp . consp)
+           (:microtheories . listp)
+           (:current-mt . symbolp)
+           (:events . listp)
+           (:processes . listp)
+           (:event-relations . listp)
+           (:event-counters . listp)
+           (:default-rules . listp)
+           (:exceptions . listp))))
+    (dolist (section required-sections)
+      (let ((key (car section))
+            (predicate (cdr section)))
+        (unless (plist-member data key)
+          (signal 'kb-validation-error
+                  (list "Missing required KB file section" key)))
+        (let ((value (plist-get data key)))
+          (unless (or (and (eq key :event-relations)
+                           (hash-table-p value))
+                      (funcall predicate value))
+            (signal 'kb-validation-error
+                    (list "Invalid KB file section type" key value)))))))
   (unless (string= (plist-get data :version) kb-persistence-file-version)
     (warn "KB file version mismatch: expected %s, got %s"
           kb-persistence-file-version (plist-get data :version)))
-  
-  (unless (plist-get data :timestamp)
-    (error "Missing timestamp in KB file"))
-  
+  (dolist (entry (plist-get data :microtheories))
+    (unless (and (consp entry) (symbolp (car entry)) (listp (cdr entry)))
+      (signal 'kb-validation-error
+              (list "Invalid serialized microtheory entry" entry))))
+  (unless (assq (plist-get data :current-mt)
+                (plist-get data :microtheories))
+    (signal 'kb-validation-error
+            (list "Current microtheory is not present in KB file"
+                  (plist-get data :current-mt))))
+  (dolist (key '(:justifications :defeated-justifications
+                 :tms-facts :tms-justifications :rdf-namespaces))
+    (when (and (plist-member data key)
+               (not (listp (plist-get data key))))
+      (signal 'kb-validation-error
+              (list "Invalid KB file section type" key (plist-get data key)))))
   t)
 
 (defun kb-validate-consistency ()
@@ -671,16 +826,20 @@ If INCREMENTAL-P is true, include only changed data."
              kb-microtheories)
     
     ;; Check TMS consistency
-    (maphash (lambda (key fact-record)
-               (dolist (just (kb-fact-record-justifications fact-record))
-                 (dolist (premise (kb-justification-premises just))
-                   (when premise
-                     (let ((premise-key (kb-tms-fact-key 
-                                       (nth 0 premise) (nth 1 premise) (nth 2 premise))))
-                       (unless (gethash premise-key kb-tms-facts)
-                         (push (format "TMS justification references non-existent fact %s" 
-                                     premise-key) errors)))))))
-             kb-tms-facts)
+    (when (and (boundp 'kb-tms-facts) (fboundp 'kb-tms-fact-key))
+      (maphash (lambda (key fact-record)
+                 (dolist (just (kb-fact-record-justifications fact-record))
+                   (dolist (premise (kb-justification-premises just))
+                     (when premise
+                       (let ((premise-key
+                              (kb-tms-fact-key (nth 0 premise)
+                                               (nth 1 premise)
+                                               (nth 2 premise))))
+                         (unless (gethash premise-key kb-tms-facts)
+                           (push (format "TMS justification references non-existent fact %s"
+                                         premise-key)
+                                 errors)))))))
+               kb-tms-facts))
     
     (if errors
         (progn
@@ -693,35 +852,47 @@ If INCREMENTAL-P is true, include only changed data."
 
 ;;; Backup management
 
+(defun kb-persistence--backup-files (filename)
+  "Return actual backups of FILENAME, newest first."
+  (let* ((target-file (expand-file-name filename))
+         (directory (file-name-directory target-file))
+         (base-name (file-name-nondirectory target-file))
+         (pattern (concat "\\`" (regexp-quote base-name)
+                          "\\.backup\\..+\\'")))
+    (when (file-directory-p directory)
+      (sort (directory-files directory t pattern t)
+            (lambda (first second)
+              (let ((first-time (file-attribute-modification-time
+                                 (file-attributes first)))
+                    (second-time (file-attribute-modification-time
+                                  (file-attributes second))))
+                (if (equal first-time second-time)
+                    (string> first second)
+                  (time-less-p second-time first-time))))))))
+
 (defun kb-create-backup (filename)
-  "Create a backup of the existing file."
+  "Create a collision-free timestamped sibling backup of FILENAME."
   (when (file-exists-p filename)
-    (let ((backup-name (format "%s.backup.%d"
-                              filename
-                              (floor (float-time (current-time))))))
-      (copy-file filename backup-name)
-      (kb-cleanup-old-backups filename))))
+    (let* ((target-file (expand-file-name filename))
+           (prefix (concat target-file ".backup."
+                           (format-time-string "%Y%m%d-%H%M%S"
+                                               (current-time))
+                           "."))
+           (backup-name (make-temp-file prefix)))
+      (condition-case err
+          (progn
+            (copy-file target-file backup-name t)
+            (kb-cleanup-old-backups target-file)
+            backup-name)
+        (error
+         (ignore-errors (delete-file backup-name))
+         (signal (car err) (cdr err)))))))
 
 (defun kb-cleanup-old-backups (filename)
   "Remove old backup files, keeping only the most recent ones."
-  (let* ((directory (file-name-directory filename))
-         (base-name (file-name-nondirectory filename))
-         (pattern (concat "^" (regexp-quote base-name) "\\.backup\\.[0-9]+$"))
-         (backups nil))
-    
-    (dolist (file (directory-files directory))
-      (when (string-match pattern file)
-        (push (cons file (file-attribute-modification-time
-                         (file-attributes (expand-file-name file directory))))
-              backups)))
-    
-    ;; Sort by timestamp, newest first
-    (setq backups (sort backups (lambda (a b) (time-less-p (cdr b) (cdr a)))))
-    
-    ;; Remove old backups
-    (when (> (length backups) kb-persistence-backup-count)
-      (dolist (backup (nthcdr kb-persistence-backup-count backups))
-        (delete-file (expand-file-name (car backup) directory))))))
+  (dolist (backup (nthcdr kb-persistence-backup-count
+                          (kb-persistence--backup-files filename)))
+    (delete-file backup)))
 
 ;;; High-level API
 
@@ -750,20 +921,23 @@ If INCREMENTAL-P is true, include only changed data."
 (defun kb-auto-save-enable (interval filename)
   "Enable automatic saving every INTERVAL seconds to FILENAME."
   (interactive "nAuto-save interval (seconds): \nFAuto-save file: ")
-  (when (boundp 'kb-auto-save-timer)
+  (unless (and (numberp interval) (> interval 0))
+    (signal 'kb-validation-error '("Auto-save interval must be positive")))
+  (unless (and (stringp filename) (not (string= filename "")))
+    (signal 'kb-validation-error
+            '("Auto-save filename must be a non-empty string")))
+  (when kb-auto-save-timer
     (cancel-timer kb-auto-save-timer))
-  
   (setq kb-auto-save-timer
-        (run-at-time interval interval
-                     (lambda () (kb-persist-save filename t)))))
+        (run-at-time interval interval #'kb-persist-save filename t)))
 
 ;;;###autoload
 (defun kb-auto-save-disable ()
-  "Disable automatic saving."
+  "Disable automatic saving and cancel its pending timer."
   (interactive)
-  (when (boundp 'kb-auto-save-timer)
-    (cancel-timer kb-auto-save-timer)
-    (setq kb-auto-save-timer nil)))
+  (when kb-auto-save-timer
+    (cancel-timer kb-auto-save-timer))
+  (setq kb-auto-save-timer nil))
 
 ;;; Integration hooks
 
