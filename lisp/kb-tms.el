@@ -84,16 +84,18 @@
     just-id))
 
 (defun kb-tms-update-belief-status (fact-record)
-  "Update the belief status of a fact based on its justifications."
-  (let ((active-justs (cl-remove-if-not 
+  "Update belief status; propagate to dependents only on a real transition to 'out (guards cycles)."
+  (let* ((previous-status (kb-fact-record-belief-status fact-record))
+         (active-justs (cl-remove-if-not 
                        (lambda (j) (kb-justification-active-p j))
                        (kb-fact-record-justifications fact-record))))
     
     (setf (kb-fact-record-belief-status fact-record)
           (if active-justs 'in 'out))
     
-    ;; Propagate changes to dependents
-    (when (eq (kb-fact-record-belief-status fact-record) 'out)
+    ;; Propagate changes to dependents only on a real transition to 'out
+    (when (and (eq (kb-fact-record-belief-status fact-record) 'out)
+               (not (eq previous-status 'out)))
       (dolist (dependent (kb-fact-record-dependents fact-record))
         (kb-tms-check-dependent-justifications dependent fact-record)))))
 
