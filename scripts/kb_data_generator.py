@@ -12,10 +12,26 @@ Usage:
 
 import argparse
 import json
+import re
 import sys
 from typing import List, Optional, Union, Literal
 from datetime import datetime
 from pathlib import Path
+
+# Safe-symbol guard for values interpolated into Elisp source. Without this,
+# model-produced text containing quotes/parens breaks out of the literal and
+# is evaluated by emacs --batch (code execution).
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9_-]+$", re.ASCII)
+
+def _safe_symbol(value, name: str) -> str:
+    """Return VALUE if it is a safe Elisp symbol, else raise ValueError."""
+    if not isinstance(value, str) or not _SAFE_SYMBOL_RE.match(value):
+        raise ValueError(f"{name} is not a safe symbol: {value!r}")
+    return value
+
+def _elisp_str(value) -> str:
+    """Return VALUE as a safely-quoted Elisp string literal."""
+    return json.dumps("" if value is None else str(value))
 
 try:
     import outlines
@@ -154,19 +170,21 @@ For events, identify the event type, participants, location, and time.
 
 def format_elisp_fact(fact: KnowledgeFact) -> str:
     """Convert a KnowledgeFact to Elisp kb-assert format."""
+    subject = _safe_symbol(fact.subject, "subject")
+    predicate = _safe_symbol(fact.predicate, "predicate")
     # Format object based on type
     if isinstance(fact.object, str):
         if fact.object.replace("_", "").replace("-", "").isalnum():
             obj_str = f"'{fact.object}"
         else:
-            obj_str = f'"{fact.object}"'
+            obj_str = _elisp_str(fact.object)
     elif isinstance(fact.object, bool):
         obj_str = "t" if fact.object else "nil"
     else:
         obj_str = str(fact.object)
     
     # Build the assertion
-    assertion = f"(kb-assert '{fact.subject} '{fact.predicate} {obj_str}"
+    assertion = f"(kb-assert '{subject} '{predicate} {obj_str}"
     
     # Add certainty if not 1.0
     if fact.certainty != 1.0:
@@ -178,47 +196,52 @@ def format_elisp_fact(fact: KnowledgeFact) -> str:
     
     # Add microtheory if specified
     if fact.microtheory:
+        mt = _safe_symbol(fact.microtheory, "microtheory")
         if fact.certainty == 1.0:
-            assertion += f" nil nil '{fact.microtheory}"
+            assertion += f" nil nil '{mt}"
         else:
-            assertion += f" '{fact.microtheory}"
+            assertion += f" '{mt}"
     
     assertion += ")"
     return assertion
 
 def format_elisp_temporal_fact(fact: TemporalFact) -> str:
     """Convert a TemporalFact to Elisp kb-assert-temporal format."""
+    subject = _safe_symbol(fact.subject, "subject")
+    predicate = _safe_symbol(fact.predicate, "predicate")
     obj_str = f"'{fact.object}" if isinstance(fact.object, str) else str(fact.object)
     
-    assertion = f"(kb-assert-temporal '{fact.subject} '{fact.predicate} {obj_str}"
-    assertion += f' "{fact.valid_from}" "{fact.valid_to}"'
+    assertion = f"(kb-assert-temporal '{subject} '{predicate} {obj_str}"
+    assertion += f" {_elisp_str(fact.valid_from)} {_elisp_str(fact.valid_to)}"
     
     if fact.certainty != 1.0:
         assertion += f" {fact.certainty}"
     
     if fact.microtheory:
-        assertion += f" '{fact.microtheory}"
+        assertion += f" '{_safe_symbol(fact.microtheory, 'microtheory')}"
     
     assertion += ")"
     return assertion
 
 def format_elisp_event(event: Event) -> str:
     """Convert an Event to Elisp kb-create-event format."""
-    participants_str = "(list " + " ".join(f"'{p}" for p in event.participants) + ")"
+    event_type = _safe_symbol(event.event_type, "event_type")
+    participants_str = "(list " + " ".join(f"'{_safe_symbol(p, 'participant')}" for p in event.participants) + ")"
     
-    assertion = f"(kb-create-event '{event.event_type}"
+    assertion = f"(kb-create-event '{event_type}"
     assertion += f" :participants {participants_str}"
     
     if event.location:
-        assertion += f" :location '{event.location}"
+        assertion += f" :location {_elisp_str(event.location)}"
     
     if event.time:
-        assertion += f' :time "{event.time}"'
+        assertion += f" :time {_elisp_str(event.time)}"
     
     if event.properties:
         for key, value in event.properties.items():
+            key = _safe_symbol(str(key), "property key")
             if isinstance(value, str):
-                assertion += f' :{key} "{value}"'
+                assertion += f" :{key} {_elisp_str(value)}"
             else:
                 assertion += f" :{key} {value}"
     
@@ -243,7 +266,7 @@ def generate_elisp_file(extraction_result: ExtractionResult,
         
         # Set microtheory if specified
         if microtheory:
-            f.write(f"(in-microtheory {microtheory}\n")
+            f.write(f"(in-microtheory {_safe_symbol(microtheory, 'microtheory')}\n")
             indent = "  "
         else:
             indent = ""

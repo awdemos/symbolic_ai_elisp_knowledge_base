@@ -90,9 +90,15 @@
   (message "Cache cleared"))
 
 (defun kb-cache-key (operation &rest args)
-  "Generate a cache key for an operation and arguments."
-  (format "%s:%s" operation 
-          (mapconcat (lambda (arg) (format "%S" arg)) args ":")))
+  "Generate a cache key for an operation and arguments.
+Uses length-prefixed encoding per arg so component boundaries are
+unambiguous (prevents 'a:b'+'c' colliding with 'a'+'b:c')."
+  (format "%s:%s" operation
+          (mapconcat (lambda (arg)
+                       (let ((s (format "%S" arg)))
+                         (format "%d:%s" (length s) s)))
+                     args
+                     ":")))
 
 (defun kb-cache-get (key)
   "Get an entry from the cache."

@@ -492,3 +492,7 @@ General redeploy process:
 - Require dependencies explicitly; no duplicate requires
 - Use `kb-with-validation` for validation and `condition-case` for graceful fallbacks
 - Document every function with a docstring
+
+## CI policy
+
+Never use GitHub Actions in this project. Do not create or commit `.github/workflows/` files, ever. If automation is needed, run it locally.
