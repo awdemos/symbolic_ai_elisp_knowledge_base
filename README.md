@@ -1,332 +1,223 @@
-# Advanced Knowledge Base System v2.1
+# Symbolic AI Knowledge Base
 
-Symbolic AI knowledge base system in Emacs Lisp with microtheories, truth maintenance, temporal logic, and data generation capabilities.
+An Emacs Lisp knowledge base with fact assertion and querying, microtheory inheritance, default reasoning, temporal facts, truth maintenance, and file-based persistence.
 
 > **Disclaimer**: Cyc is intellectual property of Cycorp, Inc. This project is completely unrelated to Cycorp, Inc. and its Cyc products, and is not affiliated with, endorsed by, or connected to Cycorp, Inc. in any way.
 
-> **⚠️ DEVELOPMENT STATUS**: This system is under active development. Several features are experimental or have known issues. See [Current Status](#current-status) and [Known Issues](#known-issues) below. The authoritative, up-to-date test/known-issue account lives in [AGENTS.md](AGENTS.md).
+## Requirements
 
-## Current Status
+- GNU Emacs with ERT and `cl-lib`
+- GNU Make for the Makefile targets
+- No third-party Emacs Lisp packages are required
 
-### ✅ Working Features
+The main entry point is `lisp/kb-advanced-system.el`. The current ERT suite contains 71 tests and passes with GNU Emacs 30.2.
 
-- **Basic Knowledge Storage**: Facts can be asserted and queried
-- **Microtheory Framework**: Context-scoped knowledge with inheritance (basic implementation)
-- **Truth Maintenance System (TMS)**: Justification tracking and belief revision
-- **Persistence System**: Save/load knowledge base state to files with robust error handling
-- **Testing Framework**: ert-based test suite (see [Testing](#testing) for current pass/fail state)
-- **Event System**: Event creation and basic temporal reasoning
-- **Non-Monotonic Reasoning**: Default rules with exception handling
-- **Data Generation**: Python scripts for LLM-powered fact extraction
-- **🆕 Validation System**: Comprehensive input validation and error handling across all modules
-- **🆕 Error Recovery**: Graceful degradation with helpful error messages and suggestions
-- **🆕 User Validation Tools**: Interactive functions to validate facts, microtheories, and system state
+## Initialization
 
-### 🔧 Partially Working Features
-
-- **Inference Engine**: Layered inference workers (implementation incomplete)
-- **Temporal Reasoning**: Basic temporal facts (full temporal logic not implemented)
-- **RDF Integration**: Import/export framework exists but needs testing
-- **Query Caching**: LRU cache system implemented; invalidation is wired on fact add/retract but broader coverage is pending
-
-### ❌ Known Issues
-
-See [AGENTS.md → Known Issues](AGENTS.md) for the canonical list. Summary:
-
-- **Initialization**: Calling `kb-init` more than once can raise "Microtheory already exists"
-- **Test suite**: `test-microtheories.el` is temporarily skipped (file corruption); `test-kb-persistence.el` has known failures from incomplete features (auto-save, incremental save). Run `make test` for the live state.
-- **Incomplete integration**: Some modules don't properly communicate
-- **🆕 Improved**: Error handling significantly enhanced with the validation system
-
-## Installation
-
-### Prerequisites
-
-- GNU Emacs 24.3 or later
-- Python 3.7+ (for LLM data generation and the MCP server)
-
-### Basic Setup
+Load the `lisp/` directory and initialize the main API:
 
 ```elisp
-;; Add to your .emacs or init.el
 (add-to-list 'load-path "/path/to/symbolic_ai_elisp_knowledge_base/lisp")
 (require 'kb-advanced-system)
-
-;; Initialize (with improved error handling)
 (kb-init)
-
-;; Enable validation for development (optional)
-(setq kb-validation-enabled t)
-(setq kb-validation-strict-mode t)
 ```
 
-### Python Dependencies (Optional)
-
-```bash
-# For LLM-powered data generation and the MCP server
-cd scripts/
-pip install -r requirements.txt
-```
-
-## Core API
-
-### Basic Operations (Working)
+`kb-init` is safe to call again. It clears facts and transient state, ensures the standard microtheories exist, initializes inference support, and selects `CommonSenseMt` by default. An optional symbol selects another current microtheory:
 
 ```elisp
-;; Initialize system (do only once)
-(kb-init)
+(kb-init 'BaseMt)
+```
 
-;; Assert facts
+The standard contexts are `BaseMt`, `CommonSenseMt`, `TemporalMt`, and `EventMt`.
+
+## Facts and queries
+
+Assert a subject, predicate, and object, then query their objects:
+
+```elisp
+(kb-init)
 (kb-assert 'Socrates 'is-a 'human)
-(kb-assert 'human 'is-a 'mammal)
+(kb-assert 'Socrates 'nationality 'Greek 0.9)
 
-;; Query facts
-(kb-query 'Socrates 'is-a)  ; Returns facts about Socrates
+(kb-query 'Socrates 'is-a)
+;; => (human)
 
-;; Create microtheories
-(kb-create-microtheory 'MyMt 'BaseMt)
+(kb-query 'Socrates 'nationality)
+;; => (Greek)
 ```
 
-### Truth Maintenance (Working)
+`kb-query` returns a list of objects. Use `kb-query-with-inheritance` when fact metadata is needed. It returns a list of `kb-fact` structs:
 
 ```elisp
-;; Initialize TMS
-(kb-tms-init)
-
-;; Assert with justification tracking
-(kb-tms-assert-fact 'bird 'can-fly t)
-
-;; Check belief status
-(kb-tms-is-believed 'bird 'can-fly t)
-
-;; Get explanations
-(kb-tms-explain-fact 'bird 'can-fly t)
+(let ((facts (kb-query-with-inheritance 'Socrates 'is-a 'CommonSenseMt)))
+  (mapcar (lambda (fact)
+            (list (kb-fact-object fact)
+                  (kb-fact-certainty fact)
+                  (kb-fact-microtheory fact)))
+          facts))
+;; => ((human 1.0 CommonSenseMt))
 ```
 
-### Persistence (Working)
+Do not apply `kb-fact-object` to values returned by `kb-query`; those values are already objects.
+
+## Microtheories
+
+A microtheory can inherit from one or more parents. Pass parents as a list, and pass an explicit microtheory as the sixth argument to `kb-assert`:
 
 ```elisp
-;; Save entire knowledge base
-(kb-save "my-kb.el")
+(kb-init)
+(kb-assert 'Socrates 'is-a 'human)
+(kb-create-microtheory 'PhilosophyMt '(CommonSenseMt))
 
-;; Load knowledge base
-(kb-load "my-kb.el")
+;; Inherited from CommonSenseMt.
+(kb-query 'Socrates 'is-a 'PhilosophyMt)
+;; => (human)
 
-;; Create backup
+;; Certainty is 1.0, temporal-info is nil, and the MT is PhilosophyMt.
+(kb-assert 'Socrates 'profession 'philosopher 1.0 nil 'PhilosophyMt)
+(kb-query 'Socrates 'profession 'PhilosophyMt)
+;; => (philosopher)
+
+;; The local assertion is not added to CommonSenseMt.
+(kb-query 'Socrates 'profession 'CommonSenseMt)
+;; => nil
+```
+
+For a dynamically scoped context, use `in-microtheory`:
+
+```elisp
+(in-microtheory PhilosophyMt
+  (kb-query 'Socrates 'profession))
+;; => (philosopher)
+```
+
+The implementation supports multiple inheritance, local facts, cycle checks, and `strict`, `override`, and `merge` inheritance modes.
+
+## Persistence
+
+Persistence uses versioned Emacs Lisp s-expression files. It does not use SQLite or a database server.
+
+```elisp
+;; The parent directory must already exist and be writable.
+(kb-save "/path/to/data/knowledge.el")
+
+;; Replace the current state with the saved state.
+(kb-load "/path/to/data/knowledge.el")
+
+;; Save through the incremental API.
+(kb-incremental-save "/path/to/data/knowledge-incremental.el")
+
+;; Create a timestamped save in the current directory.
 (kb-backup)
 ```
 
-### Non-Monotonic Reasoning (Partially Working)
+Full saves serialize microtheories and their facts, rules, events, default rules, available TMS state, and supported system settings. Saving uses a sibling temporary file and atomic rename. When an older target exists, automatic backups retain up to five previous versions by default. Loading validates consistency and restores the prior live state if loading fails.
+
+Automatic periodic saves are available in a running Emacs process:
 
 ```elisp
-;; Add default rule
-(kb-add-default 'birds-fly 
-                 '((?x is-a bird)) 
-                 '(?x can-fly t))
-
-;; Add exception
-(kb-add-exception 'penguin-exception 
-                  'birds-fly
-                  '((?x is-a penguin))
-                  '(?x can-fly nil))
-
-;; Perform reasoning (may have issues)
-(kb-reason)
+(kb-auto-save-enable 30 "/path/to/data/auto-save.el")
+(kb-auto-save-disable)
 ```
 
-### 🆕 Validation and Error Handling (New in v2.1)
+Current persistence limits:
 
-```elisp
-;; Enable comprehensive validation
-(setq kb-validation-enabled t)
-(setq kb-validation-strict-mode t)
+- `kb-incremental-save` writes a complete state snapshot marked as incremental. It does not yet write a changed-items-only delta.
+- `(kb-load filename t)` currently replaces state rather than performing a distinct merge.
+- A parent-directory sync is attempted when a compatible `sync` executable is available. Without it, atomic replacement still works, but crash durability of the rename is not guaranteed.
 
-;; Operations now include automatic validation
-(kb-assert 'John 'loves 'Mary)      ; ✓ Valid - succeeds
-(kb-assert nil 'loves 'Mary)        ; ✗ Invalid - helpful error message
+## Optional local Emacs setup
 
-;; Check data validity before operations
-(kb-check-fact 'Alice 'knows 'Bob)  ; Returns t if valid
-(kb-check-microtheory 'TestMt)      ; Validates microtheory name
-
-;; Validate entire system
-(kb-validate-system)                ; Comprehensive system check
-
-;; Error recovery example
-(condition-case err
-    (kb-persist-save "/invalid/path/kb.dat")
-  (kb-validation-error
-   (message "Save failed: %s" (cadr err))
-   (kb-persist-save "~/backup-kb.dat")))  ; Try alternative location
-
-;; Toggle validation for performance
-(kb-validation-disable)             ; Disable for production
-(kb-validation-enable)              ; Re-enable for safety
-```
-
-## MCP Server
-
-The system is exposed to LLM clients as a Model Context Protocol server. See [mcp/README.md](mcp/README.md) for full usage and client configuration.
+On Debian or Ubuntu:
 
 ```bash
-# Manual JSON-RPC mode
-python3 mcp/kb_mcp_server.py
+sudo apt-get install emacs-nox make
 ```
 
-Tools: `kb_query`, `kb_assert`, `kb_reason`, `kb_status`, `kb_init`.
-
-## Project Structure
-
-```
-symbolic_ai_elisp_knowledge_base/
-├── README.md                    # This file
-├── AGENTS.md                    # Coding guidelines + canonical known issues
-├── LICENSE                      # License
-├── Makefile                     # Build automation
-├── Dockerfile                   # Container build
-├── test-validation.el            # Standalone validation check
-├── VALIDATION_SUMMARY.md         # Validation summary
-├── lisp/                        # Core Elisp modules
-│   ├── kb-advanced-system.el    # Main API (improved error handling)
-│   ├── kb-microtheories.el      # Context management (enhanced validation)
-│   ├── kb-tms.el               # Truth maintenance (working)
-│   ├── kb-persistence.el       # Save/load system (robust error handling)
-│   ├── kb-testing.el           # Test framework (working)
-│   ├── kb-inference-engine.el  # Layered inference (incomplete)
-│   ├── kb-nonmonotonic.el      # Default reasoning (partial)
-│   ├── kb-events.el            # Event system (with validation)
-│   ├── kb-rdf.el               # RDF integration (untested)
-│   ├── kb-debugger.el          # Debug tools (basic)
-│   ├── kb-cache.el             # Query caching (issues)
-│   ├── kb-validation.el        # 🆕 Comprehensive validation system
-│   └── kb-system.el            # Legacy compatibility
-├── mcp/                         # MCP server for LLM integration
-│   ├── kb_mcp_server.py        # Server implementation
-│   ├── test_kb_mcp_server.py   # Server tests
-│   └── README.md               # MCP usage + client config
-├── scripts/                     # Python data generators
-│   ├── kb_openai_generator.py   # OpenAI + Outlines integration
-│   ├── kb_data_generator.py     # Local LLM version
-│   ├── kb_data_generator_simple.py  # Minimal local generator
-│   └── requirements.txt         # Python dependencies
-├── test/                        # Test files (see AGENTS.md for status)
-├── examples/                    # Usage examples
-│   ├── basic-usage.el
-│   ├── llm-generation.el
-│   ├── programming-languages-kb.el
-│   └── validation-demo.el       # 🆕 Validation system demonstration
-└── docs/                        # Additional documentation
-    ├── VALIDATION.md             # 🆕 Comprehensive validation guide
-    ├── PERSISTENCE.md
-    ├── how_to_microtheories.md
-    ├── SymbolicAI_Cyc.md
-    ├── README_outlines_integration.md
-    └── vim-emacs-setup.md
-```
-
-## Data Generation with LLMs
-
-Extract structured facts from text using Python scripts:
+On Fedora:
 
 ```bash
-# Using OpenAI API
-python scripts/kb_openai_generator.py --file input.txt --microtheory ScienceMt
-
-# Using local models (if available)
-python scripts/kb_data_generator.py --file input.txt --microtheory ScienceMt
+sudo dnf install emacs-nox make
 ```
 
-Generated facts can be loaded into Emacs:
+Confirm the tools and run the suite from the repository root:
 
-```elisp
-(load-file "openai_facts.el")
+```bash
+emacs --version
+make --version
+emacs -Q -batch -L lisp -l test/run-tests.el -f ert-run-tests-batch-and-exit
 ```
 
 ## Testing
 
-```bash
-# Run the full test suite
-make test
-
-# Run tests directly
-emacs --batch -l test/run-tests.el -f ert-run-tests-batch-and-exit
-```
-
-Current pass/fail state is tracked in [AGENTS.md → Test Status](AGENTS.md). `test-microtheories.el` is temporarily skipped; `test-kb-persistence.el` has known failures from incomplete features.
-
-## Build Commands
+Run all 71 ERT tests directly:
 
 ```bash
-# Compile (with warnings)
-make compile
-
-# Run tests
-make test
-
-# Clean compiled files  
-make clean
-
-# Basic lint check
-make lint
+emacs -Q -batch -L lisp -l test/run-tests.el -f ert-run-tests-batch-and-exit
 ```
 
-## Troubleshooting
+The runner loads all ten files in `test/`, including `test-microtheories.el` and the full persistence suite. Nine files define the 71 ERT tests; `test-inheritance.el` also runs its inheritance demonstration when loaded.
 
-### "Microtheory already exists" Error
+Run one named test after loading the complete runner:
 
-This is a known issue. Avoid calling `kb-init` more than once. If you encounter this:
+```bash
+emacs -Q -batch -L lisp -l test/run-tests.el \
+  --eval "(ert-run-tests-batch-and-exit 'test-basic-assert-query)"
+```
 
-1. Restart Emacs
-2. Call `kb-init` only once
-3. Consider using `(setq kb-microtheories (make-hash-table :test 'equal))` to reset state
+Run only the tests defined in `test-core.el`:
 
-### Test Failures
+```bash
+emacs -Q -batch -L lisp -l test/test-core.el -f ert-run-tests-batch-and-exit
+```
 
-The test suite has known failures (see [AGENTS.md](AGENTS.md)). To help debug:
+The standard Make target is:
 
-1. Check individual test files in `test/`
-2. Run single functions in isolation
-3. Use the TMS and persistence modules directly as they're more stable
+```bash
+make test
+```
 
-### Performance Issues
+`make test` byte-compiles every `lisp/*.el`, including the legacy `lisp/kb-system.el`, and runs the complete ERT suite. Use `make clean && make test` for a clean build. The legacy module compiles without byte-compiler warnings; existing warnings in other modules are documented in `STATUS.md`.
 
-If you experience slowdowns:
+Other development targets:
 
-1. Try enabling caching: `(kb-cache-on)`
-2. Limit inference depth
-3. Use specific microtheories to scope queries
+```bash
+make compile  # Byte-compile all Lisp files, including the legacy file
+make lint     # Run checkdoc on kb-advanced-system.el
+make clean    # Remove generated .elc files
+```
 
-## Development Priorities
+## Container
 
-1. **Fix initialization system** - Prevent multiple init issues
-2. **Repair test suite** - Get all tests passing
-3. **Complete inference engine** - Finish layered inference implementation  
-4. **Improve error handling** - Make system more robust
-5. **Add proper documentation** - Document working vs experimental features
+Build and run the image from the repository root:
 
-## Contributing
+```bash
+docker build -t symbolic-kb .
+docker run --rm symbolic-kb
+```
 
-This system needs significant work to reach production quality. High-value contributions:
+Both stages use Alpine 3.23. The builder copies `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/`, removes any bytecode from the build context, compiles every module with the unfiltered `make test` target, and runs the complete ERT suite. The production image retains the source, tests, and documentation and runs as the non-root `kbuser` account. Make is installed only in the builder; production retains the Emacs runtime.
 
-- Fix the initialization/microtheory creation bug
-- Repair the test suite
-- Complete the inference engine implementation
-- Add proper error handling throughout
-- Improve module integration
+The default command initializes the knowledge base, performs an assertion and query, prints the query result and system status, and exits. The short-lived batch image intentionally has no Docker healthcheck. The actual image build still requires verification with a working container runtime. Current Docker and Podman blockers and the completed static checks are documented in `STATUS.md`; no image build is claimed.
 
-## Attribution
+## Python tooling
 
-### Core System
-- **Microtheory System**: Influenced by Cyc's context system
-- **Truth Maintenance**: Based on Forbus & de Kleer's ATMS
-- **Non-Monotonic Reasoning**: Implements Reiter's default logic
+Optional, and independent of the Emacs side:
 
-### New Features (v2.1)
-- **Enhanced TMS**: Extended justification tracking
-- **Persistence System**: Full KB serialization/deserialization
-- **Testing Framework**: Comprehensive validation system
-- **Python Integration**: LLM-powered data generation
+- `scripts/` — LLM-powered fact-extraction data generators. Install their dependencies with `pip install -r scripts/requirements.txt`.
+- `mcp/` — a Model Context Protocol server exposing the knowledge base to MCP clients, with its own pytest suite:
 
----
+```bash
+python3 -m pytest mcp/ -q
+```
 
-**This is experimental software. Use with caution and expect rough edges.**
+See `mcp/README.md` for server setup.
+
+## Current limitations
+
+- Byte compilation still reports existing warnings in modules other than the repaired legacy module. These warnings are not suppressed; see `STATUS.md`.
+- Incremental persistence writes full snapshots, and merge-load currently replaces state, as described above.
+- The suite exercises core queries, microtheories, default reasoning, temporal behavior, validation, and persistence. Advanced inference workers, RDF import/export, caching, and legacy compatibility do not have comprehensive end-to-end coverage.
+- The container default is a batch smoke command, not a network service or long-running database daemon.
+
+See `docs/PERSISTENCE.md`, `docs/VALIDATION.md`, and `docs/how_to_microtheories.md` for additional background. This README describes the current API contracts where older material differs.
