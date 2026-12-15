@@ -7,6 +7,7 @@ Uses stdio transport with JSON-RPC 2.0.
 """
 
 import json
+import re
 import subprocess
 import sys
 import os
@@ -23,6 +24,14 @@ except ImportError:
 
 
 class KBEmacsInterface:
+    """Interface to the Emacs Lisp KB system via subprocess.
+
+    All values embedded into Emacs Lisp are either validated as simple
+    symbols or serialized through JSON to prevent injection.
+    """
+
+    _SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9_-]+$", re.ASCII)
+
     def __init__(self, lisp_dir: Optional[str] = None):
         if lisp_dir is None:
             script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -35,23 +44,76 @@ class KBEmacsInterface:
                 if os.path.exists(os.path.join(path, "kb-advanced-system.el")):
                     lisp_dir = path
                     break
-        
+
         self.lisp_dir = lisp_dir
         if not self.lisp_dir or not os.path.exists(self.lisp_dir):
-            raise RuntimeError(f"Cannot find KB lisp directory")
-    
-    def _run_elisp(self, elisp_code: str) -> str:
+            raise RuntimeError("Cannot find KB lisp directory")
+
+    @staticmethod
+    def _elisp_string(value: str) -> str:
+        """Return an Emacs Lisp double-quoted string literal for VALUE.
+
+        JSON escapes are a strict superset of the C-style escapes Emacs
+        accepts inside string literals, so serializing through json.dumps is
+        both safe and simple.
+        """
+        return json.dumps(str(value), ensure_ascii=True)
+
+    @classmethod
+    def _validate_symbol(cls, value: Optional[str], name: str) -> Optional[str]:
+        """Validate that VALUE is a safe Emacs Lisp symbol or None.
+
+        The KB system expects subjects, predicates, objects and microtheories
+        to be symbols.  To avoid injection we reject anything that is not a
+        simple ASCII identifier.
+        """
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be a string")
+        if len(value) > 100:
+            raise ValueError(f"{name} too long (max 100 characters)")
+        if not cls._SAFE_SYMBOL_RE.match(value):
+            raise ValueError(
+                f"{name} contains invalid characters; only A-Z, a-z, 0-9, '-' and '_' are allowed"
+            )
+        return value
+
+    @staticmethod
+    def _validate_certainty(value, name: str = "certainty") -> float:
+        """Coerce VALUE to a float certainty in [0.0, 1.0], or raise ValueError.
+
+        certainty is interpolated directly into Emacs Lisp source, so it must be
+        a plain number — never a string, bool, list, or NaN/inf that could break
+        out of the literal or smuggle code.
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{name} must be a number, got {type(value).__name__}")
+        result = float(value)
+        if result != result or result in (float("inf"), float("-inf")):
+            raise ValueError(f"{name} must be finite")
+        if not (0.0 <= result <= 1.0):
+            raise ValueError(f"{name} must be in [0.0, 1.0]")
+        return result
+
+    def _run_elisp(self, elisp_code: str) -> tuple[str, bool]:
+        """Run ELISP_CODE in a fresh emacs --batch; return (output, ok).
+
+        ok is False when emacs exited nonzero or could not be run, so callers
+        never mistake a backend failure for a grounded KB answer.
+        """
         cmd = [
             "emacs", "--batch",
-            "--eval", f"(add-to-list 'load-path \"{self.lisp_dir}\")",
+            "--eval", f"(add-to-list 'load-path {self._elisp_string(self.lisp_dir)})",
             "--eval", "(require 'kb-advanced-system)",
             "--eval", "(kb-init)",
             "--eval", elisp_code,
         ]
-        
+
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            
+            ok = result.returncode == 0
+
             lines = result.stdout.strip().split('\n')
             output_lines = []
             for line in lines:
@@ -60,18 +122,72 @@ class KBEmacsInterface:
                 if line.startswith('All defaults') or line.startswith('KB state cleared'):
                     continue
                 output_lines.append(line)
-            
-            return '\n'.join(output_lines)
+
+            return '\n'.join(output_lines), ok
         except subprocess.TimeoutExpired:
-            return "Error: Emacs execution timed out"
+            return "Error: Emacs execution timed out", False
         except Exception as e:
-            return f"Error: {str(e)}"
-    
+            return f"Error: {str(e)}", False
+
+    def _build_query_elisp(self, subject: str, predicate: str,
+                           microtheory: Optional[str] = None) -> str:
+        subject_lit = self._elisp_string(subject)
+        predicate_lit = self._elisp_string(predicate)
+        if microtheory is None:
+            mt_arg = "nil"
+        else:
+            mt_arg = f"(intern {self._elisp_string(microtheory)})"
+        return (
+            f"(let ((kb-subject (intern {subject_lit}))"
+            f" (kb-predicate (intern {predicate_lit}))"
+            f" (kb-mt {mt_arg}))"
+            f" (prin1 (kb-query kb-subject kb-predicate kb-mt)))"
+        )
+
+    def _build_assert_elisp(self, subject: str, predicate: str, obj: str,
+                            certainty: float = 0.9,
+                            microtheory: Optional[str] = None) -> str:
+        subject_lit = self._elisp_string(subject)
+        predicate_lit = self._elisp_string(predicate)
+        object_lit = self._elisp_string(obj)
+        if microtheory is None:
+            mt_arg = "nil"
+        else:
+            mt_arg = f"(intern {self._elisp_string(microtheory)})"
+        return (
+            f"(let ((kb-subject (intern {subject_lit}))"
+            f" (kb-predicate (intern {predicate_lit}))"
+            f" (kb-object (intern {object_lit}))"
+            f" (kb-mt {mt_arg}))"
+            f" (prin1 (kb-assert kb-subject kb-predicate kb-object"
+            f" {certainty} nil kb-mt)))"
+        )
+
+    def _build_reason_elisp(self, microtheory: Optional[str] = None) -> str:
+        if microtheory is None:
+            mt_arg = "nil"
+        else:
+            mt_arg = f"(intern {self._elisp_string(microtheory)})"
+        return f"(prin1 (kb-reason {mt_arg}))"
+
     def query(self, subject: str, predicate: str, microtheory: Optional[str] = None) -> Dict[str, Any]:
-        mt_arg = f"'{microtheory}" if microtheory else "nil"
-        elisp = f'(prin1 (kb-query \'{subject} \'{predicate} {mt_arg}))'
-        result = self._run_elisp(elisp)
-        
+        self._validate_symbol(subject, "subject")
+        self._validate_symbol(predicate, "predicate")
+        self._validate_symbol(microtheory, "microtheory")
+        elisp = self._build_query_elisp(subject, predicate, microtheory)
+        result, ok = self._run_elisp(elisp)
+
+        if not ok:
+            return {
+                "subject": subject,
+                "predicate": predicate,
+                "microtheory": microtheory,
+                "error": result or "emacs backend failed",
+                "results": [],
+                "count": 0,
+                "grounded": False
+            }
+
         try:
             parsed = self._parse_lisp_value(result)
             return {
@@ -79,7 +195,7 @@ class KBEmacsInterface:
                 "predicate": predicate,
                 "microtheory": microtheory,
                 "results": parsed if parsed else [],
-                "count": len(parsed) if parsed else 0,
+                "count": len(parsed) if isinstance(parsed, list) else (1 if parsed else 0),
                 "grounded": bool(parsed)
             }
         except Exception as e:
@@ -89,38 +205,44 @@ class KBEmacsInterface:
                 "error": str(e),
                 "raw_output": result
             }
-    
-    def assert_fact(self, subject: str, predicate: str, obj: str, 
+
+    def assert_fact(self, subject: str, predicate: str, obj: str,
                     certainty: float = 0.9, microtheory: Optional[str] = None) -> Dict[str, Any]:
-        mt_arg = f"'{microtheory}" if microtheory else "nil"
-        elisp = f'(prin1 (kb-assert \'{subject} \'{predicate} \'{obj} {certainty} nil {mt_arg}))'
-        result = self._run_elisp(elisp)
-        
+        self._validate_symbol(subject, "subject")
+        self._validate_symbol(predicate, "predicate")
+        self._validate_symbol(obj, "object")
+        self._validate_symbol(microtheory, "microtheory")
+        certainty = self._validate_certainty(certainty)
+        elisp = self._build_assert_elisp(subject, predicate, obj, certainty, microtheory)
+        result, ok = self._run_elisp(elisp)
+
         return {
             "subject": subject,
             "predicate": predicate,
             "object": obj,
             "certainty": certainty,
             "microtheory": microtheory,
-            "success": "Error" not in result,
+            "success": ok and not result.startswith("Error:"),
             "result": result
         }
-    
+
     def reason(self, microtheory: Optional[str] = None) -> Dict[str, Any]:
-        mt_arg = f"'{microtheory}" if microtheory else "nil"
-        elisp = f'(prin1 (kb-reason {mt_arg}))'
-        result = self._run_elisp(elisp)
-        
+        self._validate_symbol(microtheory, "microtheory")
+        elisp = self._build_reason_elisp(microtheory)
+        result, ok = self._run_elisp(elisp)
+
         return {
             "microtheory": microtheory,
+            "ok": ok,
             "result": result
         }
     
     def status(self) -> Dict[str, Any]:
         elisp = '(prin1 (kb-status))'
-        result = self._run_elisp(elisp)
+        result, ok = self._run_elisp(elisp)
         
         return {
+            "ok": ok,
             "status": result
         }
     
@@ -131,7 +253,7 @@ class KBEmacsInterface:
         
         try:
             return json.loads(value)
-        except:
+        except json.JSONDecodeError:
             pass
         
         if value.startswith('(') and value.endswith(')'):
