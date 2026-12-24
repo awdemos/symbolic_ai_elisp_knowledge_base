@@ -1,20 +1,53 @@
 # Symbolic AI Knowledge Base
 
-An Emacs Lisp knowledge base with fact assertion and querying, microtheory inheritance, default reasoning, temporal facts, truth maintenance, and file-based persistence.
+An Emacs Lisp knowledge base for asserting facts and querying them, with microtheory inheritance, default reasoning, temporal facts, truth maintenance, and file-based persistence. It is a small, open source re-imagining of what a Cyc-style knowledge base could look like.
 
 > **Disclaimer**: Cyc is intellectual property of Cycorp, Inc. This project is completely unrelated to Cycorp, Inc. and its Cyc products, and is not affiliated with, endorsed by, or connected to Cycorp, Inc. in any way.
 
+## Contents
+
+- [Requirements](#requirements)
+- [Quickstart](#quickstart)
+- [Facts and queries](#facts-and-queries)
+- [Microtheories](#microtheories)
+- [Persistence](#persistence)
+- [Examples](#examples)
+- [Testing](#testing)
+- [Container](#container)
+- [Python tooling](#python-tooling)
+- [Current limitations](#current-limitations)
+- [Further reading](#further-reading)
+
 ## Requirements
 
-- GNU Emacs with ERT and `cl-lib`
-- GNU Make for the Makefile targets
-- No third-party Emacs Lisp packages are required
+- GNU Emacs, with ERT (Emacs Regression Testing, the built-in test framework) and `cl-lib`
+- GNU Make, for the Makefile targets
+- No third-party Emacs Lisp packages
 
-The main entry point is `lisp/kb-advanced-system.el`. The current ERT suite contains 71 tests and passes with GNU Emacs 30.2.
+The install steps below cover Debian/Ubuntu and Fedora. On macOS and Windows, install Emacs and Make with whatever package manager you normally use; nothing else in this repository is platform specific.
 
-## Initialization
+Debian or Ubuntu:
 
-Load the `lisp/` directory and initialize the main API:
+```bash
+sudo apt-get install emacs-nox make
+```
+
+Fedora:
+
+```bash
+sudo dnf install emacs-nox make
+```
+
+Check the tools:
+
+```bash
+emacs --version
+make --version
+```
+
+## Quickstart
+
+The main entry point is `lisp/kb-advanced-system.el`. Add the `lisp/` directory to your load path and initialize:
 
 ```elisp
 (add-to-list 'load-path "/path/to/symbolic_ai_elisp_knowledge_base/lisp")
@@ -22,7 +55,7 @@ Load the `lisp/` directory and initialize the main API:
 (kb-init)
 ```
 
-`kb-init` is safe to call again. It clears facts and transient state, ensures the standard microtheories exist, initializes inference support, and selects `CommonSenseMt` by default. An optional symbol selects another current microtheory:
+`kb-init` is safe to call again. It clears facts and transient state, makes sure the standard microtheories exist, initializes inference support, and selects `CommonSenseMt` as the current microtheory. Pass a symbol to select a different one:
 
 ```elisp
 (kb-init 'BaseMt)
@@ -32,7 +65,7 @@ The standard contexts are `BaseMt`, `CommonSenseMt`, `TemporalMt`, and `EventMt`
 
 ## Facts and queries
 
-Assert a subject, predicate, and object, then query their objects:
+A fact is a subject, a predicate, and an object, with an optional certainty. Query by subject and predicate to get the objects:
 
 ```elisp
 (kb-init)
@@ -46,7 +79,7 @@ Assert a subject, predicate, and object, then query their objects:
 ;; => (Greek)
 ```
 
-`kb-query` returns a list of objects. Use `kb-query-with-inheritance` when fact metadata is needed. It returns a list of `kb-fact` structs:
+`kb-query` returns a list of objects. Use `kb-query-with-inheritance` when you also need the fact metadata; it returns a list of `kb-fact` structs, which you read with accessors such as `kb-fact-object`, `kb-fact-certainty`, and `kb-fact-microtheory`:
 
 ```elisp
 (let ((facts (kb-query-with-inheritance 'Socrates 'is-a 'CommonSenseMt)))
@@ -55,14 +88,13 @@ Assert a subject, predicate, and object, then query their objects:
                   (kb-fact-certainty fact)
                   (kb-fact-microtheory fact)))
           facts))
-;; => ((human 1.0 CommonSenseMt))
 ```
 
 Do not apply `kb-fact-object` to values returned by `kb-query`; those values are already objects.
 
 ## Microtheories
 
-A microtheory can inherit from one or more parents. Pass parents as a list, and pass an explicit microtheory as the sixth argument to `kb-assert`:
+A microtheory is a named context that scopes a set of facts and can inherit facts from parent contexts. Create one with a list of parents, and pass an explicit microtheory as the sixth argument to `kb-assert`:
 
 ```elisp
 (kb-init)
@@ -73,7 +105,7 @@ A microtheory can inherit from one or more parents. Pass parents as a list, and 
 (kb-query 'Socrates 'is-a 'PhilosophyMt)
 ;; => (human)
 
-;; Certainty is 1.0, temporal-info is nil, and the MT is PhilosophyMt.
+;; Asserted directly in PhilosophyMt.
 (kb-assert 'Socrates 'profession 'philosopher 1.0 nil 'PhilosophyMt)
 (kb-query 'Socrates 'profession 'PhilosophyMt)
 ;; => (philosopher)
@@ -91,11 +123,11 @@ For a dynamically scoped context, use `in-microtheory`:
 ;; => (philosopher)
 ```
 
-The implementation supports multiple inheritance, local facts, cycle checks, and `strict`, `override`, and `merge` inheritance modes.
+The implementation supports multiple inheritance, local facts, cycle checks, and `strict`, `override`, and `merge` inheritance modes. See [docs/how_to_microtheories.md](docs/how_to_microtheories.md) for background.
 
 ## Persistence
 
-Persistence uses versioned Emacs Lisp s-expression files. It does not use SQLite or a database server.
+Persistence uses versioned Emacs Lisp s-expression files. There is no SQLite database and no server process.
 
 ```elisp
 ;; The parent directory must already exist and be writable.
@@ -111,7 +143,7 @@ Persistence uses versioned Emacs Lisp s-expression files. It does not use SQLite
 (kb-backup)
 ```
 
-Full saves serialize microtheories and their facts, rules, events, default rules, available TMS state, and supported system settings. Saving uses a sibling temporary file and atomic rename. When an older target exists, automatic backups retain up to five previous versions by default. Loading validates consistency and restores the prior live state if loading fails.
+Saves write microtheories and their facts, rules, events, default rules, truth maintenance state, and supported system settings. Writes go through a temporary file next to the target and are then renamed into place, and previous versions of a target are kept as backups. Loading checks consistency and restores the previous live state if it fails. The exact retention counts and settings live in `lisp/kb-persistence.el` and are described in [docs/PERSISTENCE.md](docs/PERSISTENCE.md).
 
 Automatic periodic saves are available in a running Emacs process:
 
@@ -126,37 +158,28 @@ Current persistence limits:
 - `(kb-load filename t)` currently replaces state rather than performing a distinct merge.
 - A parent-directory sync is attempted when a compatible `sync` executable is available. Without it, atomic replacement still works, but crash durability of the rename is not guaranteed.
 
-## Optional local Emacs setup
+## Examples
 
-On Debian or Ubuntu:
+Runnable examples live in `examples/`:
 
-```bash
-sudo apt-get install emacs-nox make
-```
-
-On Fedora:
-
-```bash
-sudo dnf install emacs-nox make
-```
-
-Confirm the tools and run the suite from the repository root:
+- `examples/basic-usage.el`, which `make example-basic` runs
+- `examples/programming-languages-kb.el`
+- `examples/validation-demo.el`
+- `examples/llm-generation.el`
 
 ```bash
-emacs --version
-make --version
-emacs -Q -batch -L lisp -l test/run-tests.el -f ert-run-tests-batch-and-exit
+make example-basic
 ```
 
 ## Testing
 
-Run all 71 ERT tests directly:
+Run the ERT suite from the repository root:
 
 ```bash
 emacs -Q -batch -L lisp -l test/run-tests.el -f ert-run-tests-batch-and-exit
 ```
 
-The runner loads all ten files in `test/`, including `test-microtheories.el` and the full persistence suite. Nine files define the 71 ERT tests; `test-inheritance.el` also runs its inheritance demonstration when loaded.
+The runner loads the files in `test/`, which cover core queries, microtheories, default reasoning, temporal facts, validation, and persistence.
 
 Run one named test after loading the complete runner:
 
@@ -177,47 +200,56 @@ The standard Make target is:
 make test
 ```
 
-`make test` byte-compiles every `lisp/*.el`, including the legacy `lisp/kb-system.el`, and runs the complete ERT suite. Use `make clean && make test` for a clean build. The legacy module compiles without byte-compiler warnings; existing warnings in other modules are documented in `STATUS.md`.
+`make test` byte-compiles every `lisp/*.el` and then runs the full suite. Use `make clean && make test` for a clean build. Byte-compilation currently reports warnings in some modules; they are not suppressed and are tracked in [STATUS.md](STATUS.md).
 
 Other development targets:
 
 ```bash
-make compile  # Byte-compile all Lisp files, including the legacy file
-make lint     # Run checkdoc on kb-advanced-system.el
-make clean    # Remove generated .elc files
+make compile        # Byte-compile all Lisp files
+make lint           # Run checkdoc (Emacs' built-in docstring linter) on kb-advanced-system.el
+make docs           # Write generated API notes to docs/api.txt
+make package        # Create a tarball of lisp/, docs/, examples/, and README.md
+make clean          # Remove generated .elc files
+make help           # List the available targets
 ```
 
 ## Container
 
-Build and run the image from the repository root:
+The `Dockerfile` builds an Emacs image and runs a batch smoke test: it initializes the knowledge base, asserts and queries a fact, prints the result and system status, and exits. It is not a network service or a long-running daemon, and it has no Docker healthcheck.
 
 ```bash
 docker build -t symbolic-kb .
 docker run --rm symbolic-kb
 ```
 
-Both stages use Alpine 3.23. The builder copies `lisp/`, `test/`, `Makefile`, `README.md`, `LICENSE`, and `docs/`, removes any bytecode from the build context, compiles every module with the unfiltered `make test` target, and runs the complete ERT suite. The production image retains the source, tests, and documentation and runs as the non-root `kbuser` account. Make is installed only in the builder; production retains the Emacs runtime.
-
-The default command initializes the knowledge base, performs an assertion and query, prints the query result and system status, and exits. The short-lived batch image intentionally has no Docker healthcheck. The actual image build still requires verification with a working container runtime. Current Docker and Podman blockers and the completed static checks are documented in `STATUS.md`; no image build is claimed.
+The image has not been built as part of writing this README. Current container and Podman blockers, along with the static checks that have been done, are recorded in [STATUS.md](STATUS.md).
 
 ## Python tooling
 
-Optional, and independent of the Emacs side:
+This part is optional and independent of the Emacs side.
 
-- `scripts/` — LLM-powered fact-extraction data generators. Install their dependencies with `pip install -r scripts/requirements.txt`.
-- `mcp/` — a Model Context Protocol server exposing the knowledge base to MCP clients, with its own pytest suite:
+- `scripts/` holds data generators that use a large language model (LLM) to extract facts. Install their dependencies with `pip install -r scripts/requirements.txt`.
+- `mcp/` holds a Model Context Protocol (MCP) server that exposes the knowledge base to MCP clients, with its own pytest suite. Install pytest, then run:
 
 ```bash
 python3 -m pytest mcp/ -q
 ```
 
-See `mcp/README.md` for server setup.
+See [mcp/README.md](mcp/README.md) for server setup and for how the server reaches the knowledge base.
 
 ## Current limitations
 
-- Byte compilation still reports existing warnings in modules other than the repaired legacy module. These warnings are not suppressed; see `STATUS.md`.
+- Byte compilation reports warnings in some modules. See [STATUS.md](STATUS.md).
 - Incremental persistence writes full snapshots, and merge-load currently replaces state, as described above.
-- The suite exercises core queries, microtheories, default reasoning, temporal behavior, validation, and persistence. Advanced inference workers, RDF import/export, caching, and legacy compatibility do not have comprehensive end-to-end coverage.
-- The container default is a batch smoke command, not a network service or long-running database daemon.
+- The suite covers core queries, microtheories, default reasoning, temporal behavior, validation, and persistence. Advanced inference workers, RDF (Resource Description Framework) import/export, caching, and legacy compatibility do not have comprehensive end-to-end coverage.
+- The container default is a batch smoke command, not a service.
 
-See `docs/PERSISTENCE.md`, `docs/VALIDATION.md`, and `docs/how_to_microtheories.md` for additional background. This README describes the current API contracts where older material differs.
+## Further reading
+
+- [docs/PERSISTENCE.md](docs/PERSISTENCE.md)
+- [docs/VALIDATION.md](docs/VALIDATION.md) and [VALIDATION_SUMMARY.md](VALIDATION_SUMMARY.md)
+- [docs/how_to_microtheories.md](docs/how_to_microtheories.md)
+- [docs/SymbolicAI_Cyc.md](docs/SymbolicAI_Cyc.md)
+- [STATUS.md](STATUS.md)
+
+Where older material in the repository differs, this README describes the current API contracts.
