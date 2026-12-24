@@ -36,7 +36,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kb_query",
 
 ## Integration
 
-Add to your MCP client configuration (e.g., Claude Desktop):
+Add to your MCP client configuration (e.g., assistant-model Desktop):
 
 ```json
 {
