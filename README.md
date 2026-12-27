@@ -1,5 +1,12 @@
 # Symbolic AI Knowledge Base
 
+<!-- product-intro-video -->
+<a href="https://github.com/awdemos/symbolic_ai_elisp_knowledge_base/releases/download/intro-video/awdemos-symbolic_ai_elisp_knowledge_base-intro.mp4"><img src="https://github.com/awdemos/symbolic_ai_elisp_knowledge_base/releases/download/intro-video/awdemos-symbolic_ai_elisp_knowledge_base-preview.gif" alt="Symbolic AI KB intro video preview (click for full video with sound)" width="100%"></a>
+
+<p align="center"><a href="https://github.com/awdemos/symbolic_ai_elisp_knowledge_base/releases/download/intro-video/awdemos-symbolic_ai_elisp_knowledge_base-intro.mp4">Watch or download the intro video with sound (MP4)</a> | <a href="https://github.com/awdemos/symbolic_ai_elisp_knowledge_base/releases/download/intro-video/awdemos-symbolic_ai_elisp_knowledge_base-poster.jpg">Poster image</a></p>
+<!-- /product-intro-video -->
+
+
 An Emacs Lisp knowledge base for asserting facts and querying them, with microtheory inheritance, default reasoning, temporal facts, truth maintenance, and file-based persistence. It is a small, open source re-imagining of what a Cyc-style knowledge base could look like.
 
 > **Disclaimer**: Cyc is intellectual property of Cycorp, Inc. This project is completely unrelated to Cycorp, Inc. and its Cyc products, and is not affiliated with, endorsed by, or connected to Cycorp, Inc. in any way.
