@@ -1,5 +1,7 @@
 # Symbolic AI Knowledge Base
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/awdemos)
+
 An Emacs Lisp knowledge base for asserting facts and querying them, with microtheory inheritance, default reasoning, temporal facts, truth maintenance, and file-based persistence. It is a small, open source re-imagining of what a Cyc-style knowledge base could look like.
 
 > **Disclaimer**: Cyc is intellectual property of Cycorp, Inc. This project is completely unrelated to Cycorp, Inc. and its Cyc products, and is not affiliated with, endorsed by, or connected to Cycorp, Inc. in any way.
